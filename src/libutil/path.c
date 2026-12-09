@@ -39,6 +39,20 @@ errprintf (struct path_error *error, const char *fmt, ...)
     errno = saved_errno;
 }
 
+/*  Return true if the effective group of this process can be trusted
+ *   with write access to a secure path.
+ *
+ *  In a setuid program that is not also setgid, such as the IMP, the
+ *   effective userid is privileged, but the effective group is still the
+ *   group of the unprivileged user that ran the program.
+ */
+static bool egid_is_trusted (void)
+{
+    if (geteuid () != getuid () && getegid () == getgid ())
+        return false;
+    return true;
+}
+
 static bool parent_dir_is_secure (const char *path,
                                   struct path_error *error)
 {
@@ -70,7 +84,7 @@ static bool parent_dir_is_secure (const char *path,
         return false;
     }
     if (st.st_gid != 0
-        && st.st_gid != getegid ()
+        && (st.st_gid != getegid () || !egid_is_trusted ())
         && (st.st_mode & S_IWGRP)
         && !(st.st_mode & S_ISVTX)) {
         errprintf (error,
@@ -120,7 +134,8 @@ bool path_is_secure (const char *path, struct path_error *error)
         return false;
     }
     if ((st.st_mode & S_IWOTH)
-        || ((st.st_mode & S_IWGRP) && (st.st_gid != getegid ()))) {
+        || ((st.st_mode & S_IWGRP)
+            && (st.st_gid != getegid () || !egid_is_trusted ()))) {
         errprintf (error,
                    "bad file permissions (%04o)",
                    (st.st_mode & ~S_IFMT));
