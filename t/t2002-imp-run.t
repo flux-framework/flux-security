@@ -57,6 +57,9 @@ test_expect_success 'create configs for flux-imp exec and signer' '
 	allowed-users = [ "$(whoami)" ]
 	allowed-environment = [ "TEST_*", "EXACT_MATCH" ]
 	path = "$TESTDIR/sleep.sh"
+	[run.subdir]
+	allowed-users = [ "$(whoami)" ]
+	path = "$TESTDIR/bin/test.sh"
 	EOF
 '
 test_expect_success 'create test shell scripts' '
@@ -227,8 +230,37 @@ test_expect_success SUDO 'flux-imp run checks permission of parent dir' '
 	test_must_fail $SUDO $flux_imp run test &&
 	$SUDO chmod 755 $TESTDIR
 '
+test_expect_success SUDO 'create test script in subdirectory' '
+	$SUDO mkdir $TESTDIR/bin &&
+	$SUDO cp $TESTDIR/test.sh $TESTDIR/bin/test.sh &&
+	$SUDO chmod 755 $TESTDIR/bin $TESTDIR/bin/test.sh &&
+	$SUDO $flux_imp run subdir
+'
+test_expect_success SUDO 'flux-imp run checks permission of all dirs in path' '
+	test_when_finished "$SUDO chmod 755 $TESTDIR" &&
+	$SUDO chmod 757 $TESTDIR &&
+	test_must_fail $SUDO $flux_imp run subdir 2>subdir-perm.err &&
+	test_debug "cat subdir-perm.err" &&
+	grep "world-writable without sticky bit: $TESTDIR\$" subdir-perm.err
+'
+test_expect_success SUDO 'flux-imp run checks ownership of all dirs in path' '
+	test_when_finished "$SUDO chown root $TESTDIR" &&
+	$SUDO chown $USER $TESTDIR &&
+	test_must_fail $SUDO $flux_imp run subdir 2>subdir-owner.err &&
+	test_debug "cat subdir-owner.err" &&
+	grep "insecure directory ownership: $TESTDIR\$" \
+	    subdir-owner.err
+'
+test_expect_success SUDO 'flux-imp run refuses dir writable by group root' '
+	test_when_finished "$SUDO chmod 755 $TESTDIR/bin" &&
+	$SUDO chgrp root $TESTDIR/bin &&
+	$SUDO chmod 775 $TESTDIR/bin &&
+	test_must_fail $SUDO $flux_imp run subdir 2>subdir-group.err &&
+	test_debug "cat subdir-group.err" &&
+	grep "group-writable without sticky bit: $TESTDIR/bin" subdir-group.err
+'
 test_expect_success SUDO 'cleanup test directory (sudo)' '
-	$SUDO rm $TESTDIR/* && $SUDO rmdir $TESTDIR
+	$SUDO rm -rf $TESTDIR
 '
 test_expect_success 'cleanup test directory' '
 	if test -d $TESTDIR; then rm -rf $TESTDIR; fi
