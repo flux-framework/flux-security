@@ -285,6 +285,47 @@ void test_path_is_secure_ancestors (void)
         BAIL_OUT ("rmdir %s: %s", top, strerror (errno));
 }
 
+/*  path_open_secure() returns a file descriptor for the checked file.
+ */
+void test_path_open_secure (void)
+{
+    char dir[PATH_MAX + 1];
+    char path[PATH_MAX + 1 + 32];
+    struct path_error error;
+    char buf[16];
+    ssize_t n;
+    int fd;
+
+    create_test_dir (getenv ("TMPDIR"), "cf-test", dir, sizeof (dir));
+    create_test_file (dir, "open", path, sizeof (path), "bar");
+
+    fd = path_open_secure (path, O_RDONLY, &error);
+    ok (fd >= 0,
+        "path_open_secure works on secure file");
+    n = read (fd, buf, sizeof (buf));
+    ok (n == 3 && memcmp (buf, "bar", 3) == 0,
+        "file descriptor can be read");
+    ok (fcntl (fd, F_GETFD) & FD_CLOEXEC,
+        "file descriptor has close-on-exec set");
+    ok (!(fcntl (fd, F_GETFL) & O_NONBLOCK),
+        "file descriptor is not non-blocking");
+    close (fd);
+
+    if (chmod (path, 0666) < 0)
+        BAIL_OUT ("chmod %s: %s", path, strerror (errno));
+    ok (path_open_secure (path, O_RDONLY, &error) < 0 && errno == EINVAL,
+        "path_open_secure fails on world writable file: %s",
+        error.text);
+
+    ok (path_open_secure (NULL, O_RDONLY, &error) < 0 && errno == EINVAL,
+        "path_open_secure fails on NULL path");
+
+    if (unlink (path) < 0)
+        BAIL_OUT ("unlink %s: %s", path, strerror (errno));
+    if (rmdir (dir) < 0)
+        BAIL_OUT ("rmdir %s: %s", dir, strerror (errno));
+}
+
 static void test_bad_params ()
 {
     ok (!path_is_secure (NULL, NULL),
@@ -303,6 +344,7 @@ int main (int argc, char *argv[])
     test_path_is_secure ();
     test_path_is_secure_setuid ();
     test_path_is_secure_ancestors ();
+    test_path_open_secure ();
 
     done_testing ();
 }
