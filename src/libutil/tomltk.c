@@ -17,12 +17,15 @@
 #include <stdint.h>
 #include <errno.h>
 #include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
 #include <jansson.h>
 
 #include "src/libtomlc99/toml.h"
 #include "timestamp.h"
 #include "tomltk.h"
 #include "strlcpy.h"
+#include "macros.h"
 
 static int table_to_json (toml_table_t *tab, json_t **op);
 
@@ -634,23 +637,19 @@ toml_table_t *tomltk_parse (const char *conf, int len,
     return tab;
 }
 
-toml_table_t *tomltk_parse_file (const char *filename,
-                                 struct tomltk_error *error)
+toml_table_t *tomltk_parse_fd (int fd,
+                               const char *filename,
+                               struct tomltk_error *error)
 {
-    FILE *fp;
     toml_table_t *tab;
     char *buf = NULL;
     size_t bufsize = 0;
     size_t total = 0;
-    int saved_errno;
+    ssize_t n;
 
-    if (!filename) {
-        errprintf (error, NULL, -1, "invalid argument");
+    if (fd < 0) {
+        errprintf (error, filename, -1, "invalid argument");
         errno = EINVAL;
-        return NULL;
-    }
-    if (!(fp = fopen (filename, "r"))) {
-        errprintf (error, filename, -1, "%s", strerror (errno));
         return NULL;
     }
 
@@ -666,48 +665,58 @@ toml_table_t *tomltk_parse_file (const char *filename,
             bufsize = total + CHUNK_SIZE;
             char *newbuf = realloc (buf, bufsize);
             if (!newbuf) {
-                saved_errno = ENOMEM;
                 errprintf (error, filename, -1, "out of memory");
+                errno = ENOMEM;
                 goto error;
             }
             buf = newbuf;
         }
-
-        size_t n = fread (buf + total, 1, CHUNK_SIZE, fp);
-        total += n;
-
-        if (n < CHUNK_SIZE) {
-            if (ferror (fp)) {
-                saved_errno = errno;
-                errprintf (error, filename, -1, "read error: %s", strerror (errno));
-                goto error;
-            }
-            break;  // EOF
+        if ((n = read (fd, buf + total, bufsize - total)) < 0) {
+            if (errno == EINTR)
+                continue;
+            errprintf (error, filename, -1, "read error: %s", strerror (errno));
+            goto error;
         }
+        if (n == 0)
+            break;  // EOF
+        total += n;
     }
-    fclose (fp);
-    fp = NULL;
 
     /* Parse through tomltk_parse() to get full validation */
     tab = tomltk_parse (buf, total, error);
-    free (buf);
+    ERRNO_SAFE_WRAP (free, buf);
 
     /* If parsing failed and error struct doesn't have filename set,
      * add it now since tomltk_parse() doesn't know the filename.
      */
-    if (!tab && error && strlen (error->filename) == 0) {
-        strncpy (error->filename, filename, PATH_MAX);
-        error->filename[PATH_MAX] = '\0';
-    }
+    if (!tab && error && filename && strlen (error->filename) == 0)
+        strlcpy (error->filename, filename, sizeof (error->filename));
 
     return tab;
 
 error:
-    if (fp)
-        fclose (fp);
-    free (buf);
-    errno = saved_errno;
+    ERRNO_SAFE_WRAP (free, buf);
     return NULL;
+}
+
+toml_table_t *tomltk_parse_file (const char *filename,
+                                 struct tomltk_error *error)
+{
+    toml_table_t *tab;
+    int fd;
+
+    if (!filename) {
+        errprintf (error, NULL, -1, "invalid argument");
+        errno = EINVAL;
+        return NULL;
+    }
+    if ((fd = open (filename, O_RDONLY | O_CLOEXEC)) < 0) {
+        errprintf (error, filename, -1, "%s", strerror (errno));
+        return NULL;
+    }
+    tab = tomltk_parse_fd (fd, filename, error);
+    ERRNO_SAFE_WRAP (close, fd);
+    return tab;
 }
 
 /*

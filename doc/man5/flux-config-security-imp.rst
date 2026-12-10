@@ -15,12 +15,28 @@ the IMP requires some basic configuration.
 
 At startup, the IMP reads its configuration from a compiled in
 :linux:man7:`glob` pattern ``${sysconfdir}/flux/imp/conf.d/*.toml``.
-The configuration files in this directory are security sensitive, and as such,
-should be installed with ``root`` ownership and without global write
-permissions. The parent directory should also have ``root`` ownership
-and no global write permissions without the sticky bit set. On startup,
-the IMP will validate file and path ownership and permissions and will
-emit an error if it finds any issues.
+The configuration files in this directory are security sensitive. On
+startup, the IMP checks each file and every directory in its path, from
+``/`` down, and emits an error if it finds any of these issues:
+
+- The file or a directory is not owned by ``root``.
+
+- The file is writable by group or other users.
+
+- A directory is writable by group or other users, and does not have the
+  sticky bit set.
+
+- The directory that contains the file is writable by group or other
+  users, even with the sticky bit set.
+
+- The file is a symbolic link.
+
+- A symbolic link to a directory is not owned by ``root``.
+
+When the IMP is installed setuid, group write is not allowed, even for
+group ``root``. When the IMP runs under :linux:man8:`sudo` (see
+``allow-sudo``), the configuration is read before the IMP simulates a
+setuid installation, so write by group ``root`` is allowed.
 
 For basic IMP functionality, at least one user must be allowed to use
 the ``flux-imp exec`` command (see ``exec.allowed-users``), and the
@@ -116,6 +132,8 @@ Each sub-table under ``[run]`` further supports the following keys:
 
 run.<name>.path
    The absolute executable path to invoke for ``flux-imp run <name>``.
+   The file and the directories in its path must pass the same checks as
+   the configuration files in a setuid installation.
 
 run.<name>.allowed-users
    An array of users allowed to invoke command ``<name>``.

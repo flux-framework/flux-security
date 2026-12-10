@@ -12,16 +12,39 @@
 #define _UTIL_PATH_H
 
 #include <stdbool.h>
+#include <limits.h>
 
+/*  The error text may include a directory path.
+ */
 struct path_error {
-    char text [128];
+    char text [PATH_MAX + 128];
 };
 
-/*  Return true if file at `path` and its parent directory have secure
- *   ownership and permissions. If false, error->text will be filled
- *   in with a textual reason the file is not secure.
+/*  Return true if file at `path` and every directory above it have
+ *   secure ownership and permissions. The file and directories must be
+ *   owned by root or the effective user, and must not be writable by
+ *   other users. A directory may be writable if the sticky bit is set,
+ *   except the directory that contains the file.
+ *   A symlink in a directory is followed only if it is owned by root or
+ *   the effective user. The file itself must not be a symlink.
+ *
+ *  If false, error->text will be filled in with a textual reason the
+ *   file is not secure.
  */
 bool path_is_secure (const char *path, struct path_error *error);
+
+/*  Check `path` as with path_is_secure(), then open it with `flags`.
+ *   The file is opened with the same checks, so it cannot be replaced
+ *   after it is checked. O_CLOEXEC and O_NOFOLLOW are always set.
+ *   Flags that could modify the file, such as O_WRONLY or O_TRUNC, are
+ *   not allowed.
+ *
+ *  Return a file descriptor on success. On failure, return -1 with
+ *   errno set and error->text filled in.
+ */
+int path_open_secure (const char *path,
+                      int flags,
+                      struct path_error *error);
 
 #endif /* !_UTIL_PATH_H */
 

@@ -35,6 +35,10 @@ Security configuration files, including the ``conf.d`` directory and individual
 - must not be a symbolic link
 - ``.toml`` files must be regular files
 
+When a configuration is read with ``root`` privileges, such as by the IMP,
+every directory in the path of each ``.toml`` file, from ``/`` down, is also
+checked. See :man5:`flux-config-security-imp` for the full list of checks.
+
 There is no mechanism to tell Flux components to reread the Flux security
 configurations when they change.  Most Flux security users such as
 :core:man1:`flux-submit` or :man8:`flux-imp` are short lived and read the latest

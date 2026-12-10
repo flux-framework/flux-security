@@ -74,7 +74,7 @@ test_tomltk_t_SOURCES = test/tomltk.c
 test_tomltk_t_CPPFLAGS = $(test_cppflags)
 test_tomltk_t_LDADD = $(test_ldadd)
 
-test_cf_t_SOURCES = test/cf.c
+test_cf_t_SOURCES = test/cf.c test/tmpdir_trusted.h
 test_cf_t_CPPFLAGS = $(test_cppflags)
 test_cf_t_LDADD = $(test_ldadd)
 
@@ -90,7 +90,7 @@ test_aux_t_SOURCES = test/aux.c
 test_aux_t_LDADD = $(test_ldadd)
 test_aux_t_CPPFLAGS = $(test_cppflags)
 
-test_path_t_SOURCES = test/path.c
+test_path_t_SOURCES = test/path.c test/tmpdir_trusted.h
 test_path_t_LDADD = $(test_ldadd)
 test_path_t_CPPFLAGS = $(test_cppflags)
 
