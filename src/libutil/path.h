@@ -23,7 +23,8 @@ struct path_error {
 /*  Return true if file at `path` and every directory above it have
  *   secure ownership and permissions. The file and directories must be
  *   owned by root or the effective user, and must not be writable by
- *   other users. A directory may be writable if the sticky bit is set.
+ *   other users. A directory may be writable if the sticky bit is set,
+ *   except the directory that contains the file.
  *   A symlink in a directory is followed only if it is owned by root or
  *   the effective user. The file itself must not be a symlink.
  *

@@ -101,6 +101,23 @@ static bool dir_is_secure (const struct stat *st,
     return true;
 }
 
+/*  Check that the parent directory of the file is not writable by other
+ *   users, even with the sticky bit set. Otherwise, another user could
+ *   add a file to the directory, such as a hard link to a root-owned file.
+ */
+static bool parent_is_secure (const struct stat *st,
+                              const char *dir,
+                              struct path_error *error)
+{
+    if ((st->st_mode & S_IWOTH)
+        || ((st->st_mode & S_IWGRP) && !group_write_ok (st->st_gid))) {
+        errno = EINVAL;
+        errprintf (error, "parent directory is writable by others: %s", dir);
+        return false;
+    }
+    return true;
+}
+
 /*  Update 'dir' after a move to directory 'name'.
  */
 static int dir_update (char *dir, size_t size, const char *name)
@@ -162,19 +179,21 @@ static int component_open (int dirfd, const char *name, struct stat *st)
     return fd;
 }
 
-/*  Open the root directory and check it.
+/*  Open the root directory and check it. Return its status in 'st'.
  */
-static int root_open (char *dir, size_t size, struct path_error *error)
+static int root_open (char *dir,
+                      size_t size,
+                      struct stat *st,
+                      struct path_error *error)
 {
-    struct stat st;
     int fd;
 
     strlcpy (dir, "/", size);
-    if ((fd = dir_open (AT_FDCWD, "/", &st)) < 0) {
+    if ((fd = dir_open (AT_FDCWD, "/", st)) < 0) {
         errprintf (error, "/: %s", strerror (errno));
         return -1;
     }
-    if (!dir_is_secure (&st, dir, error)) {
+    if (!dir_is_secure (st, dir, error)) {
         ERRNO_SAFE_WRAP (close, fd);
         return -1;
     }
@@ -282,6 +301,7 @@ struct walk {
     char *p;                    /* part of buf not yet walked */
     char name[NAME_MAX + 1];    /* current path component */
     int dirfd;                  /* checked directory that contains name */
+    struct stat dirst;          /* status of dirfd */
     char dir[PATH_MAX];         /* path of dirfd, for error messages */
     int nlinks;                 /* number of symlinks followed */
 };
@@ -316,7 +336,10 @@ static int walk_init (struct walk *w,
             >= sizeof (w->buf))
             goto toolong;
     }
-    if ((w->dirfd = root_open (w->dir, sizeof (w->dir), error)) < 0)
+    if ((w->dirfd = root_open (w->dir,
+                               sizeof (w->dir),
+                               &w->dirst,
+                               error)) < 0)
         return -1;
     return 0;
 toolong:
@@ -376,7 +399,10 @@ static int walk_symlink (struct walk *w,
     w->p = w->buf;
     if (w->buf[0] == '/') {
         close (w->dirfd);
-        if ((w->dirfd = root_open (w->dir, sizeof (w->dir), error)) < 0)
+        if ((w->dirfd = root_open (w->dir,
+                                   sizeof (w->dir),
+                                   &w->dirst,
+                                   error)) < 0)
             return -1;
     }
     return 0;
@@ -403,6 +429,7 @@ static int walk_step (struct walk *w, struct path_error *error)
     }
     close (w->dirfd);
     w->dirfd = fd;
+    w->dirst = st;
     if (!S_ISDIR (st.st_mode)) {
         errno = ENOTDIR;
         errprintf (error, "%s: %s", w->name, strerror (errno));
@@ -459,7 +486,8 @@ int path_open_secure (const char *path,
         errprintf (error, "File is not a regular file");
         goto done;
     }
-    fd = file_open (w.dirfd, w.name, flags, error);
+    if (parent_is_secure (&w.dirst, w.dir, error))
+        fd = file_open (w.dirfd, w.name, flags, error);
 done:
     if (w.dirfd >= 0)
         ERRNO_SAFE_WRAP (close, w.dirfd);
