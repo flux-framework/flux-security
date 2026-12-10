@@ -160,6 +160,131 @@ void test_path_is_secure_setuid (void)
         BAIL_OUT ("rmdir %s: %s", dir, strerror (errno));
 }
 
+/*  All directories in the path are checked, not only the parent.
+ */
+void test_path_is_secure_ancestors (void)
+{
+    char top[PATH_MAX - 64];
+    char sub[PATH_MAX - 32];
+    char path[PATH_MAX + 1];
+    char link[PATH_MAX + 1];
+    char rel[PATH_MAX + 2];
+    char cwd[PATH_MAX + 1];
+    struct path_error error;
+    int fd;
+
+    /*  top/sub/file.toml */
+    create_test_dir (getenv ("TMPDIR"), "cf-test", top, sizeof (top));
+    snprintf (sub, sizeof (sub), "%s/sub", top);
+    if (mkdir (sub, 0755) < 0)
+        BAIL_OUT ("mkdir %s: %s", sub, strerror (errno));
+    snprintf (path, sizeof (path), "%s/file.toml", sub);
+    if ((fd = open (path, O_CREAT | O_WRONLY, 0644)) < 0 || close (fd) < 0)
+        BAIL_OUT ("create %s: %s", path, strerror (errno));
+    if (chmod (top, 0755) < 0)
+        BAIL_OUT ("chmod %s: %s", top, strerror (errno));
+
+    ok (path_is_secure (path, &error),
+        "path_is_secure works with secure ancestors");
+
+    /*  World writable ancestor */
+    if (chmod (top, 0777) < 0)
+        BAIL_OUT ("chmod %s: %s", top, strerror (errno));
+    ok (!path_is_secure (path, &error) && errno == EINVAL,
+        "path_is_secure fails with world writable ancestor: %s",
+        error.text);
+    ok (strstr (error.text, top) != NULL,
+        "error names the insecure directory");
+
+    /*  Sticky world writable ancestor */
+    if (chmod (top, 01777) < 0)
+        BAIL_OUT ("chmod %s: %s", top, strerror (errno));
+    ok (path_is_secure (path, &error),
+        "path_is_secure works with sticky world writable ancestor");
+
+    /*  Group writable ancestor in setuid program */
+    if (chown (top, -1, getegid ()) < 0 || chmod (top, 0775) < 0)
+        BAIL_OUT ("chmod %s: %s", top, strerror (errno));
+    mock_setuid = true;
+    ok (!path_is_secure (path, &error) && errno == EINVAL,
+        "setuid: path_is_secure fails with group writable ancestor: %s",
+        error.text);
+    mock_setuid = false;
+    if (chmod (top, 0755) < 0)
+        BAIL_OUT ("chmod %s: %s", top, strerror (errno));
+
+    /*  Symlink to a directory in a secure directory */
+    snprintf (link, sizeof (link), "%s/link", top);
+    if (symlink ("sub", link) < 0)
+        BAIL_OUT ("symlink %s: %s", link, strerror (errno));
+    snprintf (rel, sizeof (rel), "%s/link/file.toml", top);
+    ok (path_is_secure (rel, &error),
+        "path_is_secure follows symlink in secure directory");
+
+    /*  Symlink target is checked */
+    if (chmod (sub, 0777) < 0)
+        BAIL_OUT ("chmod %s: %s", sub, strerror (errno));
+    ok (!path_is_secure (rel, &error) && errno == EINVAL,
+        "path_is_secure checks symlink target directory: %s",
+        error.text);
+    if (chmod (sub, 0755) < 0)
+        BAIL_OUT ("chmod %s: %s", sub, strerror (errno));
+
+    /*  Symlink in an insecure directory */
+    if (chmod (top, 0777) < 0)
+        BAIL_OUT ("chmod %s: %s", top, strerror (errno));
+    ok (!path_is_secure (rel, &error) && errno == EINVAL,
+        "path_is_secure fails on symlink in insecure directory: %s",
+        error.text);
+    if (chmod (top, 0755) < 0)
+        BAIL_OUT ("chmod %s: %s", top, strerror (errno));
+
+    /*  Symlink loop */
+    if (unlink (link) < 0 || symlink ("link", link) < 0)
+        BAIL_OUT ("symlink %s: %s", link, strerror (errno));
+    ok (!path_is_secure (rel, &error) && errno == ELOOP,
+        "path_is_secure fails on symlink loop: %s",
+        error.text);
+    if (unlink (link) < 0)
+        BAIL_OUT ("unlink %s: %s", link, strerror (errno));
+
+    /*  ".." is resolved and checked */
+    snprintf (rel, sizeof (rel), "%s/sub/../sub/file.toml", top);
+    ok (path_is_secure (rel, &error),
+        "path_is_secure works with .. in path");
+    if (chmod (top, 0777) < 0)
+        BAIL_OUT ("chmod %s: %s", top, strerror (errno));
+    ok (!path_is_secure (rel, &error) && errno == EINVAL,
+        "path_is_secure checks directory reached by ..: %s",
+        error.text);
+    if (chmod (top, 0755) < 0)
+        BAIL_OUT ("chmod %s: %s", top, strerror (errno));
+
+    /*  Directory as final component */
+    ok (!path_is_secure (sub, &error) && errno == EINVAL,
+        "path_is_secure fails on directory: %s",
+        error.text);
+    snprintf (rel, sizeof (rel), "%s/", path);
+    ok (!path_is_secure (rel, &error),
+        "path_is_secure fails on path with trailing slash: %s",
+        error.text);
+
+    /*  Relative path */
+    if (!getcwd (cwd, sizeof (cwd)))
+        BAIL_OUT ("getcwd: %s", strerror (errno));
+    if (chdir (top) < 0)
+        BAIL_OUT ("chdir %s: %s", top, strerror (errno));
+    ok (path_is_secure ("sub/file.toml", &error),
+        "path_is_secure works with relative path");
+    if (chdir (cwd) < 0)
+        BAIL_OUT ("chdir %s: %s", cwd, strerror (errno));
+
+    if (unlink (path) < 0)
+        BAIL_OUT ("unlink %s: %s", path, strerror (errno));
+    if (rmdir (sub) < 0 || rmdir (top) < 0)
+        BAIL_OUT ("rmdir %s: %s", top, strerror (errno));
+}
+
 static void test_bad_params ()
 {
     ok (!path_is_secure (NULL, NULL),
@@ -177,6 +302,7 @@ int main (int argc, char *argv[])
     test_bad_params ();
     test_path_is_secure ();
     test_path_is_secure_setuid ();
+    test_path_is_secure_ancestors ();
 
     done_testing ();
 }
