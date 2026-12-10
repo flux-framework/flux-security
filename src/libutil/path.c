@@ -18,11 +18,13 @@
 #include <errno.h>
 #include <limits.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 
 #include "path.h"
 #include "strlcpy.h"
+#include "macros.h"
 
 static void __attribute__ ((format (printf, 2, 3)))
 errprintf (struct path_error *error, const char *fmt, ...)
@@ -66,12 +68,14 @@ static bool group_write_ok (gid_t gid)
 
 /*  Check that directory 'st' is owned by root or the effective user, and
  *   is not writable by other users unless the sticky bit is set.
+ *   'dir' is the path of the directory, for error messages.
  */
 static bool dir_is_secure (const struct stat *st,
+                           const char *dir,
                            struct path_error *error)
 {
     if (!uid_is_trusted (st->st_uid)) {
-        errprintf (error, "Invalid ownership on parent directory");
+        errprintf (error, "insecure directory ownership: %s", dir);
         errno = EINVAL;
         return false;
     }
@@ -79,87 +83,139 @@ static bool dir_is_secure (const struct stat *st,
         && !(st->st_mode & S_ISVTX)
         && !group_write_ok (st->st_gid)) {
         errprintf (error,
-                   "parent directory is group-writable without sticky bit");
+                   "directory is group-writable without sticky bit: %s",
+                   dir);
         errno = EINVAL;
         return false;
     }
     if ((st->st_mode & S_IWOTH) && !(st->st_mode & S_ISVTX)) {
         errprintf (error,
-                   "parent directory is world-writable without sticky bit");
+                   "directory is world-writable without sticky bit: %s",
+                   dir);
         errno = EINVAL;
         return false;
     }
-    errno = 0;
     return true;
 }
 
-static bool parent_dir_is_secure (const char *path,
-                                  struct path_error *error)
+/*  Open directory 'name' relative to 'dirfd' without following a symlink,
+ *   and fstat it into 'st'.
+ */
+static int dir_open (int dirfd, const char *name, struct stat *st)
 {
-    struct stat st;
-    char buf [PATH_MAX + 1];
-    char *dir;
+    int fd;
 
-    if (strlcpy (buf, path, sizeof (buf)) >= sizeof (buf)
-        || !(dir = dirname (buf))) {
-        errno = ENAMETOOLONG;
-        errprintf (error, "Unable to get dirname");
-        return false;
+    if ((fd = openat (dirfd,
+                      name,
+                      O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0)
+        return -1;
+    if (fstat (fd, st) < 0) {
+        ERRNO_SAFE_WRAP (close, fd);
+        return -1;
     }
-    if (lstat (dir, &st) < 0) {
-        errprintf (error, "Unable to stat parent directory");
-        return false;
-    }
-    if (!S_ISDIR (st.st_mode)) {
-        errprintf (error,
-                   "Unable to check parent directory. Unexpected file type");
-        errno = EINVAL;
-        return false;
-    }
-    return dir_is_secure (&st, error);
+    return fd;
 }
 
-bool path_is_secure (const char *path, struct path_error *error)
+/*  Check the final file in its parent directory 'dirfd', then open it
+ *   with 'flags' and check it again by file descriptor.
+ */
+static int file_open (int dirfd,
+                      const char *name,
+                      int flags,
+                      struct path_error *error)
 {
-    int is_symlink = 0;
     struct stat st;
+    int fd;
 
-    if ((path == NULL) || (*path == '\0')) {
-        errprintf (error, "Filename not defined");
-        return false;
-    }
-    if ((lstat (path, &st) == 0) && S_ISLNK (st.st_mode) == 1)
-        is_symlink = 1;
-    if (stat (path, &st) < 0) {
+    /*  Check the file type before open, so that open has no side effects
+     *   on a FIFO or device.
+     */
+    if (fstatat (dirfd, name, &st, AT_SYMLINK_NOFOLLOW) < 0) {
         errprintf (error, "%s", strerror (errno));
-        return false;
+        return -1;
+    }
+    if (S_ISLNK (st.st_mode)) {
+        errno = EINVAL;
+        errprintf (error, "symbolic link");
+        return -1;
+    }
+    if (!S_ISREG (st.st_mode)) {
+        errno = EINVAL;
+        errprintf (error, "File is not a regular file");
+        return -1;
+    }
+    flags |= O_NOFOLLOW | O_NOCTTY | O_NONBLOCK | O_CLOEXEC;
+    if ((fd = openat (dirfd, name, flags)) < 0
+        || fstat (fd, &st) < 0) {
+        errprintf (error, "%s", strerror (errno));
+        goto error;
     }
     if (!S_ISREG (st.st_mode)) {
         errprintf (error, "File is not a regular file");
-        errno = EINVAL;
-        return false;
-    }
-    if (is_symlink) {
-        errprintf (error, "symbolic link");
-        errno = EINVAL;
-        return false;
+        goto inval;
     }
     if (!uid_is_trusted (st.st_uid)) {
         errprintf (error, "insecure file ownership");
-        errno = EINVAL;
-        return false;
+        goto inval;
     }
     if ((st.st_mode & S_IWOTH)
         || ((st.st_mode & S_IWGRP) && !group_write_ok (st.st_gid))) {
         errprintf (error,
                    "bad file permissions (%04o)",
                    (st.st_mode & ~S_IFMT));
-        errno = EINVAL;
-        return false;
+        goto inval;
     }
-    return parent_dir_is_secure (path, error);
+    return fd;
+inval:
+    errno = EINVAL;
+error:
+    if (fd >= 0)
+        ERRNO_SAFE_WRAP (close, fd);
+    return -1;
 }
 
+bool path_is_secure (const char *path, struct path_error *error)
+{
+    char dbuf[PATH_MAX];
+    char fbuf[PATH_MAX];
+    char *dir;
+    char *name;
+    struct stat st;
+    int dirfd;
+    int fd;
+
+    if (path == NULL || *path == '\0') {
+        errno = EINVAL;
+        errprintf (error, "Filename not defined");
+        return false;
+    }
+    if (strlcpy (dbuf, path, sizeof (dbuf)) >= sizeof (dbuf)
+        || strlcpy (fbuf, path, sizeof (fbuf)) >= sizeof (fbuf)) {
+        errno = ENAMETOOLONG;
+        errprintf (error, "%s", strerror (errno));
+        return false;
+    }
+    /*  A trailing slash means the path names a directory */
+    if (path[strlen (path) - 1] == '/') {
+        errno = EINVAL;
+        errprintf (error, "File is not a regular file");
+        return false;
+    }
+    dir = dirname (dbuf);
+    name = basename (fbuf);
+    if ((dirfd = dir_open (AT_FDCWD, dir, &st)) < 0) {
+        errprintf (error, "%s: %s", dir, strerror (errno));
+        return false;
+    }
+    if (!dir_is_secure (&st, dir, error)
+        || (fd = file_open (dirfd, name, O_PATH, error)) < 0) {
+        ERRNO_SAFE_WRAP (close, dirfd);
+        return false;
+    }
+    close (fd);
+    close (dirfd);
+    return true;
+}
 
 /* vi: ts=4 sw=4 expandtab
  */

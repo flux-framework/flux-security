@@ -38,6 +38,8 @@ test_expect_success 'cf test program works' '
 '
 test_expect_success 'cf refuses to read config with insecure file ownership' '
 	name=bad-owner &&
+	sudo chown root $CF_TESTDIR &&
+	test_when_finished "sudo chown $(id -u) $CF_TESTDIR" &&
 	test_must_fail $sudo $cf tab.ok 2>cf-${name}.err &&
 	test_debug "cat cf-${name}.err" &&
 	grep "${CF_TESTDIR}.*: insecure file ownership" cf-${name}.err
@@ -49,7 +51,7 @@ test_expect_success 'cf refuses to read config with insecure dir ownership' '
 	name=bad-dir-owner &&
 	test_must_fail $sudo $cf tab.ok 2>cf-${name}.err &&
 	test_debug "cat cf-${name}.err" &&
-	grep "${CF_TESTDIR}.*: Invalid ownership on parent" cf-${name}.err
+	grep "insecure directory ownership: ${CF_TESTDIR}$" cf-${name}.err
 '
 test_expect_success 'change ownership of test dir' '
 	sudo chown root.root $CF_TESTDIR
@@ -90,7 +92,7 @@ test_expect_success 'cf refuses to read config w/ group writable directory' '
 	sudo chmod 770 $CF_TESTDIR &&
 	test_must_fail $sudo $cf tab.ok 2>cf-${name}.err &&
 	test_debug "cat cf-${name}.err" &&
-	grep "${CF_TESTDIR}.*: parent directory is group-writable" \
+	grep "directory is group-writable without sticky bit: ${CF_TESTDIR}$" \
 	     cf-${name}.err
 '
 test_expect_success 'cf refuses to read config w/ world writable directory' '
@@ -98,7 +100,7 @@ test_expect_success 'cf refuses to read config w/ world writable directory' '
 	sudo chmod 707 $CF_TESTDIR &&
 	test_must_fail $sudo $cf tab.ok 2>cf-${name}.err &&
 	test_debug "cat cf-${name}.err" &&
-	grep "${CF_TESTDIR}.*: parent directory is world-writable" \
+	grep "directory is world-writable without sticky bit: ${CF_TESTDIR}$" \
 	     cf-${name}.err
 '
 test_expect_success 'cf allows group writable directory and sticky bit' '
