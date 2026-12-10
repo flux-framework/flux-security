@@ -50,6 +50,49 @@ static bool egid_is_trusted (void)
     return (geteuid () == getuid ());
 }
 
+/*  Return true if a file or directory owned by 'uid' can be trusted.
+ */
+static bool uid_is_trusted (uid_t uid)
+{
+    return uid == 0 || uid == geteuid ();
+}
+
+/*  Return true if group write permission for group 'gid' is allowed.
+ */
+static bool group_write_ok (gid_t gid)
+{
+    return gid == getegid () && egid_is_trusted ();
+}
+
+/*  Check that directory 'st' is owned by root or the effective user, and
+ *   is not writable by other users unless the sticky bit is set.
+ */
+static bool dir_is_secure (const struct stat *st,
+                           struct path_error *error)
+{
+    if (!uid_is_trusted (st->st_uid)) {
+        errprintf (error, "Invalid ownership on parent directory");
+        errno = EINVAL;
+        return false;
+    }
+    if ((st->st_mode & S_IWGRP)
+        && !(st->st_mode & S_ISVTX)
+        && !group_write_ok (st->st_gid)) {
+        errprintf (error,
+                   "parent directory is group-writable without sticky bit");
+        errno = EINVAL;
+        return false;
+    }
+    if ((st->st_mode & S_IWOTH) && !(st->st_mode & S_ISVTX)) {
+        errprintf (error,
+                   "parent directory is world-writable without sticky bit");
+        errno = EINVAL;
+        return false;
+    }
+    errno = 0;
+    return true;
+}
+
 static bool parent_dir_is_secure (const char *path,
                                   struct path_error *error)
 {
@@ -73,30 +116,7 @@ static bool parent_dir_is_secure (const char *path,
         errno = EINVAL;
         return false;
     }
-    if ((st.st_uid != 0)
-        && (st.st_uid != geteuid ())) {
-        errprintf (error,
-                   "Invalid ownership on parent directory");
-        errno = EINVAL;
-        return false;
-    }
-    if ((st.st_gid != getegid () || !egid_is_trusted ())
-        && (st.st_mode & S_IWGRP)
-        && !(st.st_mode & S_ISVTX)) {
-        errprintf (error,
-                   "parent directory is group-writable without sticky bit");
-        errno = EINVAL;
-        return false;
-    }
-    if ((st.st_mode & S_IWOTH)
-        && !(st.st_mode & S_ISVTX)) {
-        errprintf (error,
-                   "parent directory is world-writable without sticky bit");
-        errno = EINVAL;
-        return false;
-    }
-    errno = 0;
-    return true;
+    return dir_is_secure (&st, error);
 }
 
 bool path_is_secure (const char *path, struct path_error *error)
@@ -124,14 +144,13 @@ bool path_is_secure (const char *path, struct path_error *error)
         errno = EINVAL;
         return false;
     }
-    if (st.st_uid != 0 && st.st_uid != geteuid ()) {
+    if (!uid_is_trusted (st.st_uid)) {
         errprintf (error, "insecure file ownership");
         errno = EINVAL;
         return false;
     }
     if ((st.st_mode & S_IWOTH)
-        || ((st.st_mode & S_IWGRP)
-            && (st.st_gid != getegid () || !egid_is_trusted ()))) {
+        || ((st.st_mode & S_IWGRP) && !group_write_ok (st.st_gid))) {
         errprintf (error,
                    "bad file permissions (%04o)",
                    (st.st_mode & ~S_IFMT));
