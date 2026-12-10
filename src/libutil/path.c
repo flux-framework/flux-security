@@ -42,15 +42,12 @@ errprintf (struct path_error *error, const char *fmt, ...)
 /*  Return true if the effective group of this process can be trusted
  *   with write access to a secure path.
  *
- *  In a setuid program that is not also setgid, such as the IMP, the
- *   effective userid is privileged, but the effective group is still the
- *   group of the unprivileged user that ran the program.
+ *  The effective group is not trusted when running setuid, because the
+ *   caller could set it with newgrp(1) or a setgid wrapper.
  */
 static bool egid_is_trusted (void)
 {
-    if (geteuid () != getuid () && getegid () == getgid ())
-        return false;
-    return true;
+    return (geteuid () == getuid ());
 }
 
 static bool parent_dir_is_secure (const char *path,
