@@ -22,7 +22,7 @@ test_expect_success 'create temporary test directory in /tmp' '
 	             t0101-cf-security.XXXXXXXXXX) &&
 	FLUX_IMP_CONFIG_PATTERN="${CF_TESTDIR}/*.toml" &&
 	export CF_TESTDIR FLUX_IMP_CONFIG_PATTERN &&
-	cleanup "sudo rm $CF_TESTDIR/test.toml; sudo rmdir $CF_TESTDIR"
+	cleanup "sudo rm -rf $CF_TESTDIR"
 '
 test_expect_success 'create valid test config' '
 	cat <<-EOF >${CF_TESTDIR}/test.toml
@@ -112,5 +112,63 @@ test_expect_success 'cf allows world writable directory and sticky bit' '
 	name=world-writable-sticky &&
 	sudo chmod 1707 $CF_TESTDIR &&
 	$sudo $cf tab.ok
+'
+test_expect_success 'reset directory permissions' '
+	sudo chgrp root $CF_TESTDIR &&
+	sudo chmod 755 $CF_TESTDIR &&
+	$sudo $cf tab.ok
+'
+test_expect_success 'move config to a subdirectory' '
+	sudo mkdir $CF_TESTDIR/conf.d &&
+	sudo mv $CF_TESTDIR/test.toml $CF_TESTDIR/conf.d/test.toml &&
+	FLUX_IMP_CONFIG_PATTERN="${CF_TESTDIR}/conf.d/*.toml" &&
+	$sudo $cf tab.ok
+'
+test_expect_success 'cf refuses to read config w/ world writable ancestor' '
+	name=world-writable-ancestor &&
+	test_when_finished "sudo chmod 755 $CF_TESTDIR" &&
+	sudo chmod 777 $CF_TESTDIR &&
+	test_must_fail $sudo $cf tab.ok 2>cf-${name}.err &&
+	test_debug "cat cf-${name}.err" &&
+	grep "world-writable without sticky bit: ${CF_TESTDIR}$" \
+	     cf-${name}.err
+'
+test_expect_success 'cf refuses to read config w/ insecure ancestor owner' '
+	name=bad-ancestor-owner &&
+	test_when_finished "sudo chown root $CF_TESTDIR" &&
+	sudo chown $(id -u) $CF_TESTDIR &&
+	test_must_fail $sudo $cf tab.ok 2>cf-${name}.err &&
+	test_debug "cat cf-${name}.err" &&
+	grep "insecure directory ownership: ${CF_TESTDIR}$" \
+	     cf-${name}.err
+'
+test_expect_success 'cf refuses config via symlink in insecure directory' '
+	name=insecure-symlink &&
+	mkdir ${CF_TESTDIR}.link &&
+	ln -s ${CF_TESTDIR}/conf.d ${CF_TESTDIR}.link/conf.d &&
+	test_when_finished "rm -rf ${CF_TESTDIR}.link" &&
+	(
+	  export FLUX_IMP_CONFIG_PATTERN="${CF_TESTDIR}.link/conf.d/*.toml" &&
+	  test_must_fail $sudo $cf tab.ok 2>cf-${name}.err
+	) &&
+	test_debug "cat cf-${name}.err" &&
+	grep "insecure directory ownership" cf-${name}.err
+'
+test_expect_success 'cf refuses config via symlink owned by user' '
+	name=user-symlink &&
+	sudo mkdir ${CF_TESTDIR}/links &&
+	sudo ln -s ${CF_TESTDIR}/conf.d ${CF_TESTDIR}/links/conf.d &&
+	sudo chown -h $(id -u) ${CF_TESTDIR}/links/conf.d &&
+	(
+	  export FLUX_IMP_CONFIG_PATTERN="${CF_TESTDIR}/links/conf.d/*.toml" &&
+	  test_must_fail $sudo $cf tab.ok 2>cf-${name}.err
+	) &&
+	test_debug "cat cf-${name}.err" &&
+	grep "insecure symlink ownership: conf.d" cf-${name}.err
+'
+test_expect_success 'cf allows config via symlink owned by root' '
+	sudo chown -h root ${CF_TESTDIR}/links/conf.d &&
+	FLUX_IMP_CONFIG_PATTERN="${CF_TESTDIR}/links/conf.d/*.toml" \
+	    $sudo $cf tab.ok
 '
 test_done
