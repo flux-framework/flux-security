@@ -230,6 +230,15 @@ static int file_open (int dirfd,
                    (st.st_mode & ~S_IFMT));
         goto inval;
     }
+    if (!(flags & O_PATH)) {
+        int fl;
+
+        if ((fl = fcntl (fd, F_GETFL)) < 0
+            || fcntl (fd, F_SETFL, fl & ~O_NONBLOCK) < 0) {
+            errprintf (error, "%s", strerror (errno));
+            goto error;
+        }
+    }
     return fd;
 inval:
     errno = EINVAL;
@@ -416,9 +425,9 @@ static int walk_step (struct walk *w, struct path_error *error)
  *  A symlink in a directory is followed only if it is owned by root or
  *   the effective user. A symlink as the final component is an error.
  */
-static int open_secure (const char *path,
-                        int flags,
-                        struct path_error *error)
+int path_open_secure (const char *path,
+                      int flags,
+                      struct path_error *error)
 {
     struct walk w = { .dirfd = -1 };
     int fd = -1;
@@ -427,6 +436,14 @@ static int open_secure (const char *path,
     if (path == NULL || *path == '\0') {
         errno = EINVAL;
         errprintf (error, "Filename not defined");
+        return -1;
+    }
+    /*  The file is checked after it is opened, so do not allow flags that
+     *   could modify the file on open.
+     */
+    if (flags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND)) {
+        errno = EINVAL;
+        errprintf (error, "invalid open flags");
         return -1;
     }
     if (walk_init (&w, path, error) < 0)
@@ -453,7 +470,7 @@ bool path_is_secure (const char *path, struct path_error *error)
 {
     int fd;
 
-    if ((fd = open_secure (path, O_PATH, error)) < 0)
+    if ((fd = path_open_secure (path, O_PATH, error)) < 0)
         return false;
     close (fd);
     return true;
