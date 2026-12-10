@@ -14,6 +14,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -344,6 +345,70 @@ void test_parse_file_errors (void)
         "error.filename contains the actual filename");
     diag ("error.filename = '%s'", error.filename);
 
+    unlink (tmpfile);
+}
+
+/* Test tomltk_parse_fd().
+ */
+void test_parse_fd (void)
+{
+    struct tomltk_error error;
+    toml_table_t *tab;
+    char tmpfile[PATH_MAX];
+    int64_t i;
+    int fd;
+
+    errno = 0;
+    ok (tomltk_parse_fd (-1, NULL, &error) == NULL && errno == EINVAL,
+        "tomltk_parse_fd fd=-1 fails with EINVAL");
+
+    snprintf (tmpfile, sizeof (tmpfile), "tomltk_fd_%d.toml", getpid ());
+    if ((fd = open (tmpfile, O_RDWR | O_CREAT | O_TRUNC, 0600)) < 0)
+        BAIL_OUT ("failed to create %s: %s", tmpfile, strerror (errno));
+    if (write (fd, "i = 42\n", 7) != 7)
+        BAIL_OUT ("failed to write %s: %s", tmpfile, strerror (errno));
+    if (lseek (fd, 0, SEEK_SET) < 0)
+        BAIL_OUT ("lseek: %s", strerror (errno));
+
+    tab = tomltk_parse_fd (fd, tmpfile, &error);
+    ok (tab != NULL
+        && toml_rtoi (toml_raw_in (tab, "i"), &i) == 0
+        && i == 42,
+        "tomltk_parse_fd works");
+    toml_free (tab);
+    ok (fcntl (fd, F_GETFD) >= 0,
+        "tomltk_parse_fd does not close fd");
+
+    if (ftruncate (fd, 0) < 0
+        || lseek (fd, 0, SEEK_SET) < 0
+        || write (fd, "i = \n", 5) != 5
+        || lseek (fd, 0, SEEK_SET) < 0)
+        BAIL_OUT ("failed to rewrite %s: %s", tmpfile, strerror (errno));
+    errno = 0;
+    ok (tomltk_parse_fd (fd, tmpfile, &error) == NULL && errno == EINVAL,
+        "tomltk_parse_fd fails on invalid TOML");
+    ok (strstr (error.filename, "tomltk_fd") != NULL,
+        "error.filename is set");
+
+    /*  A file larger than one read buffer */
+    if (ftruncate (fd, 0) < 0 || lseek (fd, 0, SEEK_SET) < 0)
+        BAIL_OUT ("failed to rewrite %s: %s", tmpfile, strerror (errno));
+    for (int k = 0; k < 1000; k++) {
+        char line[64];
+        int len = snprintf (line, sizeof (line), "key%d = %d\n", k, k);
+        if (write (fd, line, len) != len)
+            BAIL_OUT ("failed to write %s: %s", tmpfile, strerror (errno));
+    }
+    if (lseek (fd, 0, SEEK_SET) < 0)
+        BAIL_OUT ("lseek: %s", strerror (errno));
+    tab = tomltk_parse_fd (fd, tmpfile, &error);
+    ok (tab != NULL
+        && toml_rtoi (toml_raw_in (tab, "key999"), &i) == 0
+        && i == 999,
+        "tomltk_parse_fd works on file larger than 4096 bytes");
+    toml_free (tab);
+
+    close (fd);
     unlink (tmpfile);
 }
 
@@ -862,6 +927,7 @@ int main (int argc, char *argv[])
     test_corner ();
     test_json_conversion ();
     test_parse_file_errors ();
+    test_parse_fd ();
     test_number_parsing ();
     test_multiline_strings ();
     test_afl_hangs ();
