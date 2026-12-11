@@ -80,8 +80,7 @@ static bool parent_dir_is_secure (const char *path,
         errno = EINVAL;
         return false;
     }
-    if (st.st_gid != 0
-        && (st.st_gid != getegid () || !egid_is_trusted ())
+    if ((st.st_gid != getegid () || !egid_is_trusted ())
         && (st.st_mode & S_IWGRP)
         && !(st.st_mode & S_ISVTX)) {
         errprintf (error,
