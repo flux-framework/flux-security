@@ -44,9 +44,9 @@ FLUX_SIGN_CLASS_MESSAGE
    message protocol (RFC 53).  It must be verified by
    :man3:`flux_sign_unwrap` with the same flag.  With the ``munge``
    mechanism, its lifetime is the MUNGE default credential time-to-live, and
-   it may be verified only once.  The ``curve`` mechanism does not support
-   this class.  The ``none`` mechanism supports it, but provides none of its
-   properties.
+   MUNGE rejects a second verification on the same host while munged is
+   running.  The ``curve`` mechanism does not support this class.  The
+   ``none`` mechanism supports it, but provides none of its properties.
 
 A jobspec class signature is encoded so that versions of
 :man3:`flux_sign_unwrap` that predate signature classes can verify it.
