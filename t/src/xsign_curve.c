@@ -36,6 +36,10 @@ enum {
 
 const char *prog = "xsign_curve";
 
+/* Set by the msggood test to create a message class header.
+ */
+static bool message_class = false;
+
 static void die (const char *fmt, ...)
 {
     va_list ap;
@@ -95,7 +99,9 @@ static char *make_header (int64_t userid, time_t ctime, time_t xtime,
     if (!(header = kv_create ()))
         die ("kv_create: %s", strerror (errno));
     if (!no_header) {
-        if (kv_put (header, "version", KV_INT64, 1LL) < 0
+        if (kv_put (header, "version", KV_INT64, message_class ? 2LL : 1LL) < 0
+            || (message_class
+                && kv_put (header, "class", KV_STRING, "message") < 0)
             || kv_put (header, "mechanism", KV_STRING, "curve") < 0
             || kv_put (header, "userid", KV_INT64, userid) < 0
             || kv_put (header, "curve.ctime", KV_TIMESTAMP, ctime) < 0
@@ -182,7 +188,7 @@ int main (int argc, char **argv)
     time_t now;
 
     if (argc != 3)
-        die ("Usage: %s cert {good|xuser|xpaychg|xctime|xxtime|xheader|xnoheader} <input >output", prog);
+        die ("Usage: %s cert {good|msggood|xuser|xpaychg|xctime|xxtime|xheader|xnoheader} <input >output", prog);
 
     if ((now = time (NULL)) == (time_t)-1)
         die ("time: %s", strerror (errno));
@@ -190,7 +196,10 @@ int main (int argc, char **argv)
         die ("sigcert_load %s: %s", argv[1], strerror (errno));
     buflen = read_all (buf, sizeof (buf));
 
-    if (!strcmp (argv[2], "good"))
+    if (!strcmp (argv[2], "msggood"))
+        message_class = true;
+
+    if (!strcmp (argv[2], "good") || !strcmp (argv[2], "msggood"))
         msg = test_sign_wrap (buf, buflen, cert, getuid (),
                               now, now + 1, false, false, false);
     else if (!strcmp (argv[2], "xuser"))

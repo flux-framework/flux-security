@@ -10,7 +10,7 @@
 
 /* sign.c - sign stdin
  *
- * Usage: sign <input >output
+ * Usage: sign [--message] <input >output
  */
 
 #if HAVE_CONFIG_H
@@ -61,9 +61,12 @@ int main (int argc, char **argv)
     char buf[1024];
     int buflen;
     const char *msg;
+    int flags = 0;
 
-    if (argc != 1)
-        die ("Usage: sign <input >output");
+    if (argc == 2 && !strcmp (argv[1], "--message"))
+        flags = FLUX_SIGN_CLASS_MESSAGE;
+    else if (argc != 1)
+        die ("Usage: sign [--message] <input >output");
 
     if (!(ctx = flux_security_create (0)))
         die ("flux_security_create");
@@ -72,7 +75,7 @@ int main (int argc, char **argv)
 
     buflen = read_all (buf, sizeof (buf));
 
-    if (!(msg = flux_sign_wrap (ctx, buf, buflen, NULL, 0)))
+    if (!(msg = flux_sign_wrap (ctx, buf, buflen, NULL, flags)))
         die ("flux_sign_wrap: %s", flux_security_last_error (ctx));
 
     printf ("%s\n", msg);
