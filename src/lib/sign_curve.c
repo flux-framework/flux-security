@@ -141,6 +141,11 @@ static int op_prep (flux_security_t *ctx, struct kv *header, int flags)
 
     assert (sc != NULL);
 
+    if ((flags & FLUX_SIGN_CLASS_MESSAGE)) {
+        errno = EINVAL;
+        security_error (ctx, "sign-curve: message class is not supported");
+        return -1;
+    }
     if (!sc->cert) { // load signing cert on first use
         char buf[PATH_MAX + 1];
         int bufsz = sizeof (buf);
@@ -286,6 +291,12 @@ static int op_verify (flux_security_t *ctx, const struct kv *header,
 
     assert (sc != NULL);
 
+    if ((flags & FLUX_SIGN_CLASS_MESSAGE)) {
+        errno = EINVAL;
+        security_error (ctx,
+                        "sign-curve-verify: message class is not supported");
+        return -1;
+    }
     if ((now = time (NULL)) == (time_t)-1)
         goto error;
 
