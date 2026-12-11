@@ -595,6 +595,52 @@ char *make_class_header (int64_t version, const char *class)
     return dst;
 }
 
+/* Build a header consisting of a valid version 2 message class header
+ * followed by a second copy of 'key' with string value 'val' or, if 'val'
+ * is NULL, int64 value 'ival'.  kv_put() replaces an existing key, so the
+ * duplicate is created by concatenating two encoded kv buffers.
+ */
+char *make_dup_header (const char *key, const char *val, int64_t ival)
+{
+    struct kv *h1;
+    struct kv *h2;
+    const char *src1, *src2;
+    int len1, len2;
+    char buf[1024];
+    char *dst;
+    int dstlen;
+    int rc;
+
+    if (!(h1 = kv_create ()) || !(h2 = kv_create ()))
+        BAIL_OUT ("kv_create: %s", strerror (errno));
+    if (kv_put (h1, "version", KV_INT64, (int64_t)2) < 0
+        || kv_put (h1, "class", KV_STRING, "message") < 0
+        || kv_put (h1, "userid", KV_INT64, (int64_t)getuid ()) < 0
+        || kv_put (h1, "mechanism", KV_STRING, "none") < 0)
+        BAIL_OUT ("kv_put: %s", strerror (errno));
+    if (val)
+        rc = kv_put (h2, key, KV_STRING, val);
+    else
+        rc = kv_put (h2, key, KV_INT64, ival);
+    if (rc < 0)
+        BAIL_OUT ("kv_put: %s", strerror (errno));
+    if (kv_encode (h1, &src1, &len1) < 0 || kv_encode (h2, &src2, &len2) < 0)
+        BAIL_OUT ("kv_encode: %s", strerror (errno));
+    if (len1 + len2 > (int)sizeof (buf))
+        BAIL_OUT ("header buffer overflow");
+    memcpy (buf, src1, len1);
+    memcpy (buf + len1, src2, len2);
+    dstlen = sodium_base64_ENCODED_LEN (len1 + len2,
+                                        sodium_base64_VARIANT_ORIGINAL);
+    if (!(dst = malloc (dstlen)))
+        BAIL_OUT ("malloc failed");
+    sodium_bin2base64 (dst, dstlen, (const unsigned char *)buf, len1 + len2,
+                       sodium_base64_VARIANT_ORIGINAL);
+    kv_destroy (h1);
+    kv_destroy (h2);
+    return dst;
+}
+
 /* Return header of signature 's' decoded as a kv object.
  */
 struct kv *get_header (const char *s)
@@ -752,6 +798,44 @@ void test_class (flux_security_t *ctx)
                           FLUX_SIGN_CLASS_MESSAGE) < 0
         && errno == EINVAL,
         "flux_sign_unwrap version=2 with non-string class fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    ok (strstr (flux_security_last_error (ctx), "class is not a string")
+            != NULL,
+        "and the error says the class is not a string");
+    free (header);
+
+    /* Duplicate keys are rejected, so the header cannot be read
+     * differently by an implementation that takes the last match.
+     */
+    header = make_dup_header ("class", "jobspec", 0);
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap with duplicate class key fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    ok (strstr (flux_security_last_error (ctx), "duplicate") != NULL,
+        "and the error mentions duplicate keys");
+    free (header);
+
+    header = make_dup_header ("version", NULL, 1);
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap with duplicate version key fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    free (header);
+
+    header = make_dup_header ("class", "message", 0);
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_NOVERIFY) < 0
+        && errno == EINVAL,
+        "duplicate keys are rejected even if values agree and NOVERIFY");
     diag ("%s", flux_security_last_error (ctx));
     free (header);
 
