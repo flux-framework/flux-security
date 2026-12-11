@@ -16,6 +16,7 @@
 #include <string.h>
 #include <munge.h>
 #include <assert.h>
+#include <stdbool.h>
 
 #include "src/libutil/sha256.h"
 
@@ -103,6 +104,9 @@ error_nomsg:
 /* Compute hash over HEADER.PAYLOAD (input), then "sign" the hash,
  * producing a munge credential.
  * Reserve first byte of munge payload to indicate which hash algorithm.
+ * The credential uses the munge default TTL (MUNGE_OPT_TTL is not set).
+ * RFC 39 requires this for the message class, whose lifetime is defined
+ * entirely by munge, so do not add a TTL setting here.
  */
 static char *op_sign (flux_security_t *ctx,
                       const char *input, int inputsz, int flags)
@@ -131,7 +135,9 @@ static char *op_sign (flux_security_t *ctx,
  * the SIGNATURE portion of input as a munge cred, and check:
  * - munge cred's payload matches the computed hash
  * - security header userid matches munge cred uid
- * - munge encode time plus configured max-ttl is not past.
+ * - jobspec class: munge encode time plus configured max-ttl is not past.
+ * The message class relies on munge's own TTL and replay detection instead,
+ * per RFC 39.
  */
 static int op_verify (flux_security_t *ctx, const struct kv *header,
                       const char *input, int inputsz,
@@ -146,20 +152,24 @@ static int op_verify (flux_security_t *ctx, const struct kv *header,
     time_t now;
     time_t encode_time;
     int saved_errno;
+    bool is_message = (flags & FLUX_SIGN_CLASS_MESSAGE);
 
     assert (sm != NULL);
 
     e = munge_decode (signature, sm->munge, (void **)&indigest,
                                                      &indigestsz, &uid, NULL);
-    /*  EMUNGE_CRED_REPLAYED is intentionally accepted: credentials may be
+    /*  For the jobspec class:
+     *  EMUNGE_CRED_REPLAYED is intentionally accepted: credentials may be
      *  legitimately reused more than once per node (e.g. in testing when
      *  running multiple brokers per node).  TTL checking below provides
      *  the primary replay protection.
      *  EMUNGE_CRED_EXPIRED is intentionally accepted: TTL is managed
      *  independently by the flux-security max-ttl configuration.
+     *  For the message class, both are failures.
      */
-    if (e != EMUNGE_SUCCESS && e != EMUNGE_CRED_REPLAYED
-                            && e != EMUNGE_CRED_EXPIRED) {
+    if (e != EMUNGE_SUCCESS
+        && (is_message
+            || (e != EMUNGE_CRED_REPLAYED && e != EMUNGE_CRED_EXPIRED))) {
         errno = EINVAL;
         security_error (ctx, "sign-munge-verify: munge_decode: %s",
                         munge_ctx_strerror (sm->munge));
@@ -194,19 +204,22 @@ static int op_verify (flux_security_t *ctx, const struct kv *header,
         security_error (ctx, "sign-munge-verify: uid mismatch");
         goto error;
     }
-    e = munge_ctx_get (sm->munge, MUNGE_OPT_ENCODE_TIME, &encode_time);
-    if (e != EMUNGE_SUCCESS) {
-        errno = EINVAL;
-        security_error (ctx, "sign-munge-verify: munge_ctx_get ENCODE_TIME: %s",
-                        munge_ctx_strerror (sm->munge));
-        goto error;
-    }
-    if ((now = time (NULL)) == (time_t)-1)
-        goto error;
-    if (encode_time + sm->max_ttl < now) {
-        errno = EINVAL;
-        security_error (ctx, "sign-munge-verify: max-ttl exceeded");
-        goto error;
+    if (!is_message) {
+        e = munge_ctx_get (sm->munge, MUNGE_OPT_ENCODE_TIME, &encode_time);
+        if (e != EMUNGE_SUCCESS) {
+            errno = EINVAL;
+            security_error (ctx,
+                            "sign-munge-verify: munge_ctx_get ENCODE_TIME: %s",
+                            munge_ctx_strerror (sm->munge));
+            goto error;
+        }
+        if ((now = time (NULL)) == (time_t)-1)
+            goto error;
+        if (encode_time + sm->max_ttl < now) {
+            errno = EINVAL;
+            security_error (ctx, "sign-munge-verify: max-ttl exceeded");
+            goto error;
+        }
     }
     free (indigest);
     return 0;
