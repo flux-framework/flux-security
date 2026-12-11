@@ -32,10 +32,24 @@ suitable for unwrapping with :man3:`flux_sign_unwrap`.  The signing user is
 taken to be the userid returned by :linux:man2:`getuid`.  *ctx* is a Flux
 security context from :man3:`flux_security_create`.  *mech_type* selects the
 signing mechanism, and may be set to NULL to select the default defined
-by :man5:`flux-config-security-sign`.  The *flags* parameter must be set to
-zero.  The function returns a NULL terminated credential string that remains
-valid until ``flux_sign_wrap()`` is called again.  The caller should not
-attempt to free the credential.
+by :man5:`flux-config-security-sign`.  The function returns a NULL terminated
+credential string that remains valid until ``flux_sign_wrap()`` is called
+again.  The caller should not attempt to free the credential.
+
+*flags* selects the RFC 39 signature class.  It may be zero to create a
+*jobspec* class signature, or the following value:
+
+FLUX_SIGN_CLASS_MESSAGE
+   Create a *message* class signature, for signing messages of the Flux
+   message protocol (RFC 53).  It must be verified by
+   :man3:`flux_sign_unwrap` with the same flag.  With the ``munge``
+   mechanism, its lifetime is the MUNGE default credential time-to-live, and
+   it may be verified only once.  The ``curve`` mechanism does not support
+   this class.  The ``none`` mechanism supports it, but provides none of its
+   properties.
+
+A jobspec class signature is encoded so that versions of
+:man3:`flux_sign_unwrap` that predate signature classes can verify it.
 
 ``flux_sign_wrap_as()`` is identical to ``flux_sign_wrap()``, except the
 signing user may be explicitly specified with the *userid* parameter.
@@ -65,6 +79,8 @@ RESOURCES
 Flux: http://flux-framework.org
 
 RFC 15: Independent Minister of Privilege for Flux: The Security IMP: https://flux-framework.readthedocs.io/projects/flux-rfc/en/latest/spec_15.html
+
+RFC 39: Flux Security Signature: https://flux-framework.readthedocs.io/projects/flux-rfc/en/latest/spec_39.html
 
 
 SEE ALSO
