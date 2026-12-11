@@ -108,6 +108,58 @@ test_expect_success 'message with altered munge cred fails verify' '
 	grep -q "munge_decode" xcredchg.err
 '
 
+test_expect_success 'sign/verify a message class signature' '
+	echo Hello >msign.in &&
+	${sign} --message <msign.in >msign.out &&
+	${verify} --message <msign.out >mverify.out &&
+	test_cmp msign.in mverify.out
+'
+
+test_expect_success 'replayed message class signature fails verify' '
+	test_must_fail ${verify} --message <msign.out 2>mreplay.err &&
+	test_debug "cat mreplay.err" &&
+	grep -qi "replayed" mreplay.err
+'
+
+test_expect_success 'verify a hand-created message class signature' '
+	${xsign} msggood </dev/null >msggood.out &&
+	${verify} --message <msggood.out
+'
+
+test_expect_success 'create credentials that expire after one second' '
+	${xsign} msgexpired </dev/null >msgexpired.out &&
+	${xsign} expired </dev/null >expired.out &&
+	sleep 2
+'
+
+test_expect_success 'expired message class signature fails verify' '
+	test_must_fail ${verify} --message <msgexpired.out 2>msgexpired.err &&
+	test_debug "cat msgexpired.err" &&
+	grep -qi "expired" msgexpired.err
+'
+
+test_expect_success 'expired jobspec class signature verifies within max-ttl' '
+	${verify} <expired.out
+'
+
+test_expect_success 'replayed jobspec class signature verifies' '
+	${sign} <msign.in >jsign.out &&
+	${verify} <jsign.out >/dev/null &&
+	${verify} <jsign.out >/dev/null
+'
+
+test_expect_success 'message class signature fails verify as jobspec' '
+	${sign} --message <msign.in >mclass.out &&
+	test_must_fail ${verify} <mclass.out 2>mclass.err &&
+	grep -q "class=message, expected jobspec" mclass.err
+'
+
+test_expect_success 'jobspec class signature fails verify as message' '
+	${sign} <msign.in >jclass.out &&
+	test_must_fail ${verify} --message <jclass.out 2>jclass.err &&
+	grep -q "class=jobspec, expected message" jclass.err
+'
+
 # N.B. max-ttl = (exactly) -100 is allowed for testing
 test_expect_success 'create sign.toml with max-ttl=-100' '
 	cat >sign.toml <<-EOT
@@ -125,6 +177,12 @@ test_expect_success 'message with expired TTL fails verify' '
 	${sign} <zttl.in >zttl.out &&
 	test_must_fail ${verify} <zttl.out 2>zttl.err &&
 	grep -q ttl zttl.err
+'
+
+test_expect_success 'message class signature ignores max-ttl' '
+	cat /dev/null >mttl.in &&
+	${sign} --message <mttl.in >mttl.out &&
+	${verify} --message <mttl.out
 '
 
 test_expect_success 'create sign.toml with bogus entry' '

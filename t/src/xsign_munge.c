@@ -11,6 +11,9 @@
 /* xsign_munge.c - create invalid signatures for munge mechanism
  *
  * Usage: xsign_munge testname <input >output
+ *
+ * The msg* tests create message class signatures, and the *expired tests
+ * create signatures whose munge credential expires after one second.
  */
 
 #if HAVE_CONFIG_H
@@ -36,6 +39,13 @@ enum {
 };
 
 const char *prog = "xsign_munge";
+
+/* Settings for the msg* and expired tests: header version, header class
+ * (NULL for none), and munge credential TTL in seconds (0 for default).
+ */
+static int64_t hdr_version = 1;
+static const char *hdr_class = NULL;
+static int cred_ttl = 0;
 
 static void die (const char *fmt, ...)
 {
@@ -73,9 +83,10 @@ static char *make_header (int64_t userid)
 
     if (!(header = kv_create ()))
         die ("kv_create: %s", strerror (errno));
-    if (kv_put (header, "version", KV_INT64, 1LL) < 0
+    if (kv_put (header, "version", KV_INT64, hdr_version) < 0
         || kv_put (header, "mechanism", KV_STRING, "munge") < 0
-        || kv_put (header, "userid", KV_INT64, userid) < 0)
+        || kv_put (header, "userid", KV_INT64, userid) < 0
+        || (hdr_class && kv_put (header, "class", KV_STRING, hdr_class) < 0))
         die ("kv_put: %s", strerror (errno));
     if (kv_encode (header, &src, &srclen) < 0)
         die ("kv_encode: %s", strerror (errno));
@@ -146,6 +157,10 @@ static char *test_sign_wrap (const void *pay, int paysz, int64_t userid,
         if (munge_ctx_set (munge, MUNGE_OPT_SOCKET, socket) != EMUNGE_SUCCESS)
             die ("munge_ctx_set OPT_SOCKET: %s", munge_ctx_strerror (munge));
     }
+    if (cred_ttl > 0) {
+        if (munge_ctx_set (munge, MUNGE_OPT_TTL, cred_ttl) != EMUNGE_SUCCESS)
+            die ("munge_ctx_set OPT_TTL: %s", munge_ctx_strerror (munge));
+    }
 
     header = make_header (userid);
     payload = make_payload (pay, paysz);
@@ -183,11 +198,23 @@ int main (int argc, char **argv)
     char *msg = NULL;
 
     if (argc != 2)
-        die ("Usage: xsign_munge {good|xuser|xhashtype|xhashtrun|xhashchg|xpaychg|xcredchg} <input >output");
+        die ("Usage: xsign_munge {good|xuser|xhashtype|xhashtrun|xhashchg|xpaychg|xcredchg|msggood|msgexpired|expired} <input >output");
 
     buflen = read_all (buf, sizeof (buf));
 
-    if (!strcmp (argv[1], "good"))
+    /* msg*: message class header.  *expired: 1 second munge TTL.
+     */
+    if (!strncmp (argv[1], "msg", 3)) {
+        hdr_version = 2;
+        hdr_class = "message";
+    }
+    if (strstr (argv[1], "expired"))
+        cred_ttl = 1;
+
+    if (!strcmp (argv[1], "good")
+        || !strcmp (argv[1], "msggood")
+        || !strcmp (argv[1], "msgexpired")
+        || !strcmp (argv[1], "expired"))
         msg = test_sign_wrap (buf, buflen, getuid (), HASH_TYPE_SHA256,
                               0, false, false, false);
     else if (!strcmp (argv[1], "xuser"))
