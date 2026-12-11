@@ -35,7 +35,30 @@ struct sign {
     int unwrapbufsz;
 };
 
+/* RFC 39: a version 1 header has no class key and is of the jobspec class.
+ * A version 2 header has a class key.  Jobspec class signatures are still
+ * created as version 1 so that verifiers that predate classes accept them.
+ */
 static const int64_t sign_version = 1;
+static const int64_t sign_version_class = 2;
+
+static const char *class_name (int flags)
+{
+    return (flags & FLUX_SIGN_CLASS_MESSAGE) ? "message" : "jobspec";
+}
+
+/* Return true if 'header' contains 'key' with a value of any type.
+ */
+static bool header_has_key (const struct kv *header, const char *key)
+{
+    const char *entry = NULL;
+
+    while ((entry = kv_next (header, entry))) {
+        if (streq (entry, key))
+            return true;
+    }
+    return false;
+}
 
 static const struct cf_option sign_opts[] = {
     {"max-ttl",             CF_INT64,       true},
@@ -245,7 +268,7 @@ const char *flux_sign_wrap_as (flux_security_t *ctx,
     const struct sign_mech *mech;
     int saved_errno;
 
-    if (!ctx || userid < 0 || flags != 0
+    if (!ctx || userid < 0 || (flags & ~FLUX_SIGN_CLASS_MESSAGE)
         || paysz < 0 || (paysz > 0 && pay == NULL)) {
         errno = EINVAL;
         security_error (ctx, NULL);
@@ -269,8 +292,15 @@ const char *flux_sign_wrap_as (flux_security_t *ctx,
      */
     if (!(header = kv_create ()))
         goto error;
-    if (kv_put (header, "version", KV_INT64, sign_version) < 0)
-        goto error;
+    if ((flags & FLUX_SIGN_CLASS_MESSAGE)) {
+        if (kv_put (header, "version", KV_INT64, sign_version_class) < 0
+            || kv_put (header, "class", KV_STRING, class_name (flags)) < 0)
+            goto error;
+    }
+    else {
+        if (kv_put (header, "version", KV_INT64, sign_version) < 0)
+            goto error;
+    }
     if (kv_put (header, "mechanism", KV_STRING, mech->name) < 0)
         goto error;
     if (kv_put (header, "userid", KV_INT64, userid) < 0)
@@ -426,12 +456,15 @@ static int sign_unwrap (flux_security_t *ctx,
     int len;
     int64_t userid;
     int64_t version;
+    const char *class;
     const char *mechanism;
     const struct sign_mech *mech;
     const cf_t *allowed_types;
     const char *endptr;
 
-    if (!ctx || !input || !(flags == 0 || flags == FLUX_SIGN_NOVERIFY)) {
+    if (!ctx
+        || !input
+        || (flags & ~(FLUX_SIGN_NOVERIFY | FLUX_SIGN_CLASS_MESSAGE))) {
         errno = EINVAL;
         security_error (ctx, NULL);
         return -1;
@@ -450,10 +483,32 @@ static int sign_unwrap (flux_security_t *ctx,
         security_error (ctx, "sign-unwrap: header version missing");
         goto error;
     }
-    if (version != sign_version) {
+    if (version == sign_version) {
+        if (header_has_key (header, "class")) {
+            errno = EINVAL;
+            security_error (ctx, "sign-unwrap: header class not allowed"
+                            " with version=%d", (int)version);
+            goto error;
+        }
+        class = "jobspec";
+    }
+    else if (version == sign_version_class) {
+        if (kv_get (header, "class", KV_STRING, &class) < 0) {
+            errno = EINVAL;
+            security_error (ctx, "sign-unwrap: header class missing");
+            goto error;
+        }
+    }
+    else {
         errno = EINVAL;
         security_error (ctx, "sign-unwrap: header version=%d unknown",
                         (int)version);
+        goto error;
+    }
+    if (!streq (class, class_name (flags))) {
+        errno = EINVAL;
+        security_error (ctx, "sign-unwrap: header class=%s, expected %s",
+                        class, class_name (flags));
         goto error;
     }
     if (kv_get (header, "mechanism", KV_STRING, &mechanism) < 0) {
