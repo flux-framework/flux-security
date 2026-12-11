@@ -126,20 +126,22 @@ static bool run_env_var_allowed (const cf_t *allowed_env,
     return cf_array_contains_match (allowed_env, name);
 }
 
+static bool run_env_var_keep (const char *name, void *arg)
+{
+    return run_env_var_allowed (arg, name);
+}
+
 /*  Return a kv structure with the environment for this run command.
  */
 static struct kv *get_run_env (struct kv *kv, const cf_t *allowed_env)
 {
     struct kv *kv_env;
-    const char *var = NULL;
 
     if (!(kv_env = kv_split (kv, "IMP_RUN_ENV_")))
         return NULL;
 
-    while ((var = kv_next (kv_env, var))) {
-        if (!run_env_var_allowed (allowed_env, var))
-            kv_delete (kv_env, var);
-    }
+    if (kv_filter (kv_env, run_env_var_keep, (void *) allowed_env) < 0)
+        imp_die (1, "run: failed to filter environment");
 
     /*  Capture uid that ran the imp as the "owner" */
     if (kv_put (kv_env,
