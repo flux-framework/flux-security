@@ -198,7 +198,7 @@ int main (int argc, char **argv)
     char *msg = NULL;
 
     if (argc != 2)
-        die ("Usage: xsign_munge {good|xuser|xhashtype|xhashtrun|xhashchg|xpaychg|xcredchg|msggood|msgexpired|expired} <input >output");
+        die ("Usage: xsign_munge {good|xuser|xhashtype|xhashtrun|xhashchg|xpaychg|xcredchg|msggood|msgxuser|msgexpired|expired} <input >output");
 
     buflen = read_all (buf, sizeof (buf));
 
@@ -217,7 +217,8 @@ int main (int argc, char **argv)
         || !strcmp (argv[1], "expired"))
         msg = test_sign_wrap (buf, buflen, getuid (), HASH_TYPE_SHA256,
                               0, false, false, false);
-    else if (!strcmp (argv[1], "xuser"))
+    else if (!strcmp (argv[1], "xuser")
+             || !strcmp (argv[1], "msgxuser"))
         msg = test_sign_wrap (buf, buflen, getuid () + 1, HASH_TYPE_SHA256,
                               0, false, false, false);
     else if (!strcmp (argv[1], "xhashtype"))
