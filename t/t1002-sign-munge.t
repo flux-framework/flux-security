@@ -108,6 +108,64 @@ test_expect_success 'message with altered munge cred fails verify' '
 	grep -q "munge_decode" xcredchg.err
 '
 
+test_expect_success 'sign/verify a message class signature' '
+	echo Hello >msign.in &&
+	${sign} --message <msign.in >msign.out &&
+	${verify} --message <msign.out >mverify.out &&
+	test_cmp msign.in mverify.out
+'
+
+test_expect_success 'replayed message class signature fails verify' '
+	test_must_fail ${verify} --message <msign.out 2>mreplay.err &&
+	test_debug "cat mreplay.err" &&
+	grep -qi "replayed" mreplay.err
+'
+
+test_expect_success 'verify a hand-created message class signature' '
+	${xsign} msggood </dev/null >msggood.out &&
+	${verify} --message <msggood.out
+'
+
+test_expect_success 'message class signature with wrong userid fails verify' '
+	${xsign} msgxuser </dev/null >msgxuser.out &&
+	test_must_fail ${verify} --message <msgxuser.out 2>msgxuser.err &&
+	grep -q "uid mismatch" msgxuser.err
+'
+
+test_expect_success 'create credentials that expire after one second' '
+	${xsign} msgexpired </dev/null >msgexpired.out &&
+	${xsign} expired </dev/null >expired.out &&
+	sleep 2
+'
+
+test_expect_success 'expired message class signature fails verify' '
+	test_must_fail ${verify} --message <msgexpired.out 2>msgexpired.err &&
+	test_debug "cat msgexpired.err" &&
+	grep -qi "expired" msgexpired.err
+'
+
+test_expect_success 'expired jobspec class signature verifies within max-ttl' '
+	${verify} <expired.out
+'
+
+test_expect_success 'replayed jobspec class signature verifies' '
+	${sign} <msign.in >jsign.out &&
+	${verify} <jsign.out >/dev/null &&
+	${verify} <jsign.out >/dev/null
+'
+
+test_expect_success 'message class signature fails verify as jobspec' '
+	${sign} --message <msign.in >mclass.out &&
+	test_must_fail ${verify} <mclass.out 2>mclass.err &&
+	grep -q "class=message, expected jobspec" mclass.err
+'
+
+test_expect_success 'jobspec class signature fails verify as message' '
+	${sign} <msign.in >jclass.out &&
+	test_must_fail ${verify} --message <jclass.out 2>jclass.err &&
+	grep -q "class=jobspec, expected message" jclass.err
+'
+
 # N.B. max-ttl = (exactly) -100 is allowed for testing
 test_expect_success 'create sign.toml with max-ttl=-100' '
 	cat >sign.toml <<-EOT
@@ -125,6 +183,12 @@ test_expect_success 'message with expired TTL fails verify' '
 	${sign} <zttl.in >zttl.out &&
 	test_must_fail ${verify} <zttl.out 2>zttl.err &&
 	grep -q ttl zttl.err
+'
+
+test_expect_success 'message class signature ignores max-ttl' '
+	cat /dev/null >mttl.in &&
+	${sign} --message <mttl.in >mttl.out &&
+	${verify} --message <mttl.out
 '
 
 test_expect_success 'create sign.toml with bogus entry' '
@@ -165,6 +229,62 @@ test_expect_success 'message encoded with mechanism != munge fails' '
 
 test_expect_success SIDEMUNGE 'stop munged' '
 	munged_stop_daemon
+'
+
+# MUNGE replay detection is per munged, so a message class signature
+# replayed to another munged sharing the same key verifies (RFC 39).
+# Use a pair of side daemons with their own key and config.
+if munged --help 2>/dev/null | grep -q pid-file; then
+	test_set_prereq MUNGEDPAIR
+fi
+rsock=${TMPDIR:-/tmp}/munged.replay.$$
+
+replay_conf() {
+	mkdir -p replay$1 &&
+	cat >replay$1/sign.toml <<-EOT
+	[sign]
+	max-ttl = 60
+	default-type = "munge"
+	allowed-types = [ "munge" ]
+	[sign.munge]
+	socket-path = "${rsock}.$1"
+	EOT
+}
+
+test_expect_success MUNGEDPAIR 'start two munged sharing a key' '
+	dd if=/dev/urandom of=replay.key bs=32 count=1 2>/dev/null &&
+	chmod 400 replay.key &&
+	for i in 1 2; do
+		munged --socket=${rsock}.$i --key-file=$(pwd)/replay.key \
+			--pid-file=$(pwd)/replay.pid.$i --syslog --force \
+			|| return 1
+		replay_conf $i || return 1
+	done
+'
+
+test_expect_success MUNGEDPAIR 'message class signature verifies on first munged' '
+	echo Hello >replay.in &&
+	FLUX_IMP_CONFIG_PATTERN=replay1/sign.toml \
+		${sign} --message <replay.in >replay.out &&
+	FLUX_IMP_CONFIG_PATTERN=replay1/sign.toml \
+		${verify} --message <replay.out
+'
+
+test_expect_success MUNGEDPAIR 'replay to first munged fails verify' '
+	test_must_fail env FLUX_IMP_CONFIG_PATTERN=replay1/sign.toml \
+		${verify} --message <replay.out 2>replay1.err &&
+	grep -qi "replayed" replay1.err
+'
+
+test_expect_success MUNGEDPAIR 'replay to second munged verifies' '
+	FLUX_IMP_CONFIG_PATTERN=replay2/sign.toml \
+		${verify} --message <replay.out
+'
+
+test_expect_success MUNGEDPAIR 'stop two munged' '
+	for i in 1 2; do
+		kill $(cat replay.pid.$i) || return 1
+	done
 '
 
 test_done

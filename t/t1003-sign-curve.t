@@ -99,6 +99,11 @@ test_expect_success 'sign/verify a short message' '
 	test_cmp sign.in verify.out
 '
 
+test_expect_success 'message class signing is not supported' '
+	test_must_fail ${sign} --message <sign.in 2>msign.err &&
+	grep -q "message class is not supported" msign.err
+'
+
 test_expect_success 'switch to un-CA-signed cert' '
 	mv u.pub u.pub.signed &&
 	mv u.pub.unsigned u.pub
@@ -118,6 +123,12 @@ test_expect_success 'switch back to CA-signed cert' '
 test_expect_success 'verify a hand-created test message' '
 	${xsign} u good </dev/null >good.out &&
 	${verify} <good.out
+'
+
+test_expect_success 'hand-created message class signature fails verify' '
+	${xsign} u msggood </dev/null >msggood.out &&
+	test_must_fail ${verify} --message <msggood.out 2>msggood.err &&
+	grep -q "message class is not supported" msggood.err
 '
 
 test_expect_success 'message with wrong userid fails verify' '

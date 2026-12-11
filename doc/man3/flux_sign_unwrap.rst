@@ -12,6 +12,7 @@ SYNOPSIS
 
    enum {
        FLUX_SIGN_NOVERIFY = 1,
+       FLUX_SIGN_CLASS_MESSAGE = 2,
    };
 
 
@@ -43,6 +44,19 @@ is assigned to *userid*, and the signing mechanism is assigned to *mech_type*.
 FLUX_SIGN_NOVERIFY
    Allow the function to return success and assign output parameters even if
    the signature verification fails.
+
+FLUX_SIGN_CLASS_MESSAGE
+   Expect a *message* class signature instead of a *jobspec* class
+   signature.
+
+The RFC 39 class of *input* must match the expected class, even if
+FLUX_SIGN_NOVERIFY is set.  A *jobspec* class signature is expected unless
+FLUX_SIGN_CLASS_MESSAGE is set.  When verifying a *message* class signature,
+the ``munge`` mechanism rejects an expired or replayed credential and does not
+apply the configured ``max-ttl``, so the lifetime of the signature is that of
+the MUNGE credential, and MUNGE rejects a second verification on the same
+host while munged is running.  The ``curve`` mechanism rejects a *message*
+class signature.
 
 Assignment of any of the output parameters may be suppressed by passing in
 a NULL value.
@@ -76,6 +90,8 @@ RESOURCES
 Flux: http://flux-framework.org
 
 RFC 15: Independent Minister of Privilege for Flux: The Security IMP: https://flux-framework.readthedocs.io/projects/flux-rfc/en/latest/spec_15.html
+
+RFC 39: Flux Security Signature: https://flux-framework.readthedocs.io/projects/flux-rfc/en/latest/spec_39.html
 
 
 SEE ALSO
