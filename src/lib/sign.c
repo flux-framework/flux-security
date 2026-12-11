@@ -60,6 +60,26 @@ static bool header_has_key (const struct kv *header, const char *key)
     return false;
 }
 
+/* Return true if any key appears more than once in 'header'.
+ * kv_get() returns the first match, so another implementation that takes
+ * the last match could read such a header differently.  kv_put() never
+ * creates duplicates, so a header that contains them was not created by
+ * flux_sign_wrap().
+ */
+static bool header_has_dup_key (const struct kv *header)
+{
+    const char *entry = NULL;
+
+    while ((entry = kv_next (header, entry))) {
+        const char *next = entry;
+        while ((next = kv_next (header, next))) {
+            if (streq (entry, next))
+                return true;
+        }
+    }
+    return false;
+}
+
 static const struct cf_option sign_opts[] = {
     {"max-ttl",             CF_INT64,       true},
     {"default-type",        CF_STRING,      true},
@@ -478,6 +498,11 @@ static int sign_unwrap (flux_security_t *ctx,
                         strerror (errno));
         return -1;
     }
+    if (header_has_dup_key (header)) {
+        errno = EINVAL;
+        security_error (ctx, "sign-unwrap: header contains duplicate keys");
+        goto error;
+    }
     if (kv_get (header, "version", KV_INT64, &version) < 0) {
         errno = EINVAL;
         security_error (ctx, "sign-unwrap: header version missing");
@@ -495,7 +520,11 @@ static int sign_unwrap (flux_security_t *ctx,
     else if (version == sign_version_class) {
         if (kv_get (header, "class", KV_STRING, &class) < 0) {
             errno = EINVAL;
-            security_error (ctx, "sign-unwrap: header class missing");
+            if (header_has_key (header, "class"))
+                security_error (ctx, "sign-unwrap: header class is not"
+                                " a string");
+            else
+                security_error (ctx, "sign-unwrap: header class missing");
             goto error;
         }
     }
