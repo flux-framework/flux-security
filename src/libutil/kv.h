@@ -61,6 +61,15 @@ bool kv_equal (const struct kv *kv1, const struct kv *kv2);
  */
 int kv_delete (struct kv *kv, const char *key);
 
+/* Call 'keep' for each entry in kv, in order, and remove the entries for
+ * which it returns false.  'key' may be passed to kv_typeof() and the
+ * kv_val_*() accessors.  'keep' must not modify kv.
+ * Return 0 on success, -1 on failure with errno set:
+ *   EINVAL - invalid argument or corrupt kv object
+ */
+typedef bool (*kv_filter_f)(const char *key, void *arg);
+int kv_filter (struct kv *kv, kv_filter_f keep, void *arg);
+
 /* Add key=val to kv object.
  * N.B. take care that KV_INT64 and KV_TIMESTAMP arguments are the expected
  * size, remembering that default integer argument promotion is to "int".
@@ -115,7 +124,8 @@ void kv_argv_destroy (char ***argvp);
  *       ...
  *   }
  *
- * kv_delete() may not be called on kv during iteration.
+ * kv_delete() may not be called on kv during iteration.  To remove
+ * entries while iterating, use kv_filter().
  */
 const char *kv_next (const struct kv *kv, const char *key);
 enum kv_type kv_typeof (const char *key);
