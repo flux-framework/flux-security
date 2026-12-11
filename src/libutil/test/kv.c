@@ -594,6 +594,119 @@ void key_deletion (void)
     kv_destroy (kv);
 }
 
+struct filter_ctx {
+    const char *drop;   // keys to remove, separated by ':'
+    int calls;
+};
+
+/*  Keep 'key' unless it is listed in ctx->drop.
+ */
+static bool filter_keep (const char *key, void *arg)
+{
+    struct filter_ctx *ctx = arg;
+    char buf[256];
+    char *tok, *saveptr = NULL;
+
+    ctx->calls++;
+    if (strlen (ctx->drop) >= sizeof (buf))
+        BAIL_OUT ("filter_keep: drop list too long");
+    strcpy (buf, ctx->drop);
+    for (tok = strtok_r (buf, ":", &saveptr);
+         tok != NULL;
+         tok = strtok_r (NULL, ":", &saveptr)) {
+        if (strcmp (tok, key) == 0)
+            return false;
+    }
+    return true;
+}
+
+/*  Return the keys of kv joined with ':', in order.
+ */
+static const char *kv_keys (const struct kv *kv, char *buf, size_t size)
+{
+    const char *key = NULL;
+
+    buf[0] = '\0';
+    while ((key = kv_next (kv, key))) {
+        if (buf[0] != '\0')
+            strncat (buf, ":", size - strlen (buf) - 1);
+        strncat (buf, key, size - strlen (buf) - 1);
+    }
+    return buf;
+}
+
+void key_filter (void)
+{
+    struct {
+        const char *drop;
+        const char *result;
+        const char *desc;
+    } tests[] = {
+        { "", "A:B:C:D:E", "nothing removed" },
+        { "A", "B:C:D:E", "first entry removed" },
+        { "E", "A:B:C:D", "last entry removed" },
+        { "B:C", "A:D:E", "adjacent entries removed" },
+        { "A:B:D:E", "C", "all but one removed" },
+        { "A:B:C:D:E", "", "all entries removed" },
+    };
+    char keys[256];
+
+    for (int i = 0; i < sizeof (tests) / sizeof (tests[0]); i++) {
+        struct filter_ctx ctx = { .drop = tests[i].drop, .calls = 0 };
+        struct kv *kv;
+
+        if (!(kv = kv_create ())
+            || kv_put (kv, "A", KV_STRING, "a") < 0
+            || kv_put (kv, "B", KV_INT64, (int64_t)2) < 0
+            || kv_put (kv, "C", KV_STRING, "c") < 0
+            || kv_put (kv, "D", KV_BOOL, true) < 0
+            || kv_put (kv, "E", KV_STRING, "") < 0)
+            BAIL_OUT ("failed to create test kv");
+        ok (kv_filter (kv, filter_keep, &ctx) == 0
+            && ctx.calls == 5
+            && strcmp (kv_keys (kv, keys, sizeof (keys)),
+                       tests[i].result) == 0,
+            "kv_filter: %s: [%s]",
+            tests[i].desc,
+            keys);
+        kv_destroy (kv);
+    }
+}
+
+void key_filter_special (void)
+{
+    struct filter_ctx ctx = { .drop = "foo", .calls = 0 };
+    struct kv *kv;
+    const char *val;
+
+    if (!(kv = kv_create ()))
+        BAIL_OUT ("kv_create failed");
+    ok (kv_filter (kv, filter_keep, &ctx) == 0 && ctx.calls == 0,
+        "kv_filter works on an empty kv object");
+
+    ok (kv_put (kv, "foo", KV_STRING, "x") == 0
+        && kv_put (kv, "bar", KV_STRING, "y") == 0
+        && kv_filter (kv, filter_keep, &ctx) == 0,
+        "kv_filter removes foo");
+    ok (kv_get (kv, "bar", KV_STRING, &val) == 0 && !strcmp (val, "y"),
+        "kv_get bar still works after kv_filter");
+    errno = 0;
+    ok (kv_get (kv, "foo", KV_STRING, &val) < 0 && errno == ENOENT,
+        "kv_get foo fails with ENOENT after kv_filter");
+    ok (kv_put (kv, "foo", KV_STRING, "z") == 0
+        && kv_get (kv, "foo", KV_STRING, &val) == 0 && !strcmp (val, "z"),
+        "kv_put foo works after kv_filter");
+
+    errno = 0;
+    ok (kv_filter (NULL, filter_keep, &ctx) < 0 && errno == EINVAL,
+        "kv_filter kv=NULL fails with EINVAL");
+    errno = 0;
+    ok (kv_filter (kv, NULL, &ctx) < 0 && errno == EINVAL,
+        "kv_filter keep=NULL fails with EINVAL");
+
+    kv_destroy (kv);
+}
+
 void key_update (void)
 {
     struct kv *kv;
@@ -851,6 +964,8 @@ int main (int argc, char *argv[])
     check_expansion ();
     bad_parameters ();
     key_deletion ();
+    key_filter ();
+    key_filter_special ();
     key_update ();
     join_split ();
     test_expand ();

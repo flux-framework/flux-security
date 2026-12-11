@@ -179,6 +179,37 @@ int kv_delete (struct kv *kv, const char *key)
     return 0;
 }
 
+int kv_filter (struct kv *kv, kv_filter_f keep, void *arg)
+{
+    int offset = 0;
+
+    if (!kv || !keep) {
+        errno = EINVAL;
+        return -1;
+    }
+    /*  When an entry is removed, the entries after it move into its
+     *   place, so only advance past entries that are kept.
+     */
+    while (offset < kv->len) {
+        const char *entry = kv->buf + offset;
+        int entry_len = entry_length (entry, kv->len - offset);
+
+        if (entry_len < 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        if (keep (entry, arg))
+            offset += entry_len;
+        else {
+            memmove (kv->buf + offset,
+                     kv->buf + offset + entry_len,
+                     kv->len - offset - entry_len);
+            kv->len -= entry_len;
+        }
+    }
+    return 0;
+}
+
 /* Put 'val' of a given type that has been already been converted to a string.
  * Returns 0 on success, -1 on failure with errno set.
  */
