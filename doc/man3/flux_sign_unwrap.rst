@@ -54,8 +54,9 @@ FLUX_SIGN_NOVERIFY is set.  A *jobspec* class signature is expected unless
 FLUX_SIGN_CLASS_MESSAGE is set.  When verifying a *message* class signature,
 the ``munge`` mechanism rejects an expired or replayed credential and does not
 apply the configured ``max-ttl``, so the lifetime of the signature is that of
-the MUNGE credential and it may be verified only once.  The ``curve``
-mechanism rejects a *message* class signature.
+the MUNGE credential, and MUNGE rejects a second verification on the same
+host while munged is running.  The ``curve`` mechanism rejects a *message*
+class signature.
 
 Assignment of any of the output parameters may be suppressed by passing in
 a NULL value.
