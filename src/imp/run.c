@@ -336,9 +336,10 @@ int imp_run_privileged (struct imp_state *imp,
     return 0;
 }
 
-/*  Put all environment variables that match any entry in allowed_env
- *   into `kv` as `IMP_RUN_ENV_${name}` for later inclusion in final
- *   environment of run command by privileged parent process.
+/*  Put the default environment variables and any that match an entry
+ *   in allowed_env (which may be NULL) into `kv` as `IMP_RUN_ENV_${name}`
+ *   for later inclusion in final environment of run command by privileged
+ *   parent process.
  */
 static void imp_run_kv_putenv (struct kv *kv, const cf_t *allowed_env)
 {
@@ -385,17 +386,16 @@ static void imp_run_put_kv (const char *name,
                             const cf_t *cf_run,
                             struct kv *kv)
 {
-    const cf_t *allowed_env;
-
     /*  Send command to parent
      */
     if (kv_put (kv, "command", KV_STRING, name) < 0)
         imp_die (1, "run: failed to send command to parent");
 
-    /*  Pass allowed current environment as IMP_RUN_ENV_*
+    /*  Pass allowed current environment as IMP_RUN_ENV_*. Do this even
+     *   when allowed-environment is unset, since the default FLUX_JOB_*
+     *   variables are always allowed.
      */
-    if ((allowed_env = cf_get_in (cf_run, "allowed-environment")))
-        imp_run_kv_putenv (kv, allowed_env);
+    imp_run_kv_putenv (kv, cf_get_in (cf_run, "allowed-environment"));
 }
 
 int imp_run_unprivileged (struct imp_state *imp, struct kv *kv)

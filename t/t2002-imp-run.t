@@ -38,6 +38,9 @@ test_expect_success 'create configs for flux-imp exec and signer' '
 	allowed-users = [ "$(whoami)" ]
 	allowed-environment = [ "TEST_*", "EXACT_MATCH" ]
 	path = "$TESTDIR/test.sh"
+	[run.noenv]
+	allowed-users = [ "$(whoami)" ]
+	path = "$TESTDIR/test.sh"
 	[run.nopath]
 	allowed-users = [ "$(whoami)" ]
 	[run.noexec]
@@ -162,6 +165,17 @@ test_expect_success 'flux-imp run allows default job environment' '
 	grep ^FLUX_JOB_USERID=$(id -u) run-test-uid-jobid.out &&
 	grep ^FLUX_JOB_RANKS=0-3 run-test-uid-jobid.out
 '
+test_expect_success 'flux-imp run allows default job environment by default' '
+	FLUX_JOB_ID=1234 \
+	FLUX_JOB_USERID=$(id -u) \
+	FLUX_JOB_RANKS=0-3 \
+	TEST_VAR=foo \
+	    $flux_imp run noenv >run-noenv.out &&
+	grep ^FLUX_JOB_ID=1234 run-noenv.out &&
+	grep ^FLUX_JOB_USERID=$(id -u) run-noenv.out &&
+	grep ^FLUX_JOB_RANKS=0-3 run-noenv.out &&
+	test_expect_code 1 grep ^TEST_VAR run-noenv.out
+'
 test_expect_success SUDO 'flux-imp run filters environment under sudo' '
 	$SUDO -E TEST_VAR=foo -E FOO=bar \
 	    $flux_imp run test >sudo-run-test-env.out &&
@@ -175,6 +189,15 @@ test_expect_success SUDO 'flux-imp run allows default job environment' '
 	grep ^FLUX_JOB_ID=1234 sudo-run-test-uid-jobid.out &&
 	grep ^FLUX_JOB_USERID=$(id -u) sudo-run-test-uid-jobid.out &&
 	grep ^FLUX_JOB_RANKS=0-3 sudo-run-test-uid-jobid.out
+'
+test_expect_success SUDO 'flux-imp run allows default job environment by default under sudo' '
+	$SUDO -E FLUX_JOB_ID=1234 -E FLUX_JOB_USERID=$(id -u) \
+	      -E FLUX_JOB_RANKS=0-3 -E TEST_VAR=foo \
+	    $flux_imp run noenv >sudo-run-noenv.out &&
+	grep ^FLUX_JOB_ID=1234 sudo-run-noenv.out &&
+	grep ^FLUX_JOB_USERID=$(id -u) sudo-run-noenv.out &&
+	grep ^FLUX_JOB_RANKS=0-3 sudo-run-noenv.out &&
+	test_expect_code 1 grep ^TEST_VAR sudo-run-noenv.out
 '
 
 wait_for_file() {
