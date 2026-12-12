@@ -430,6 +430,8 @@ int imp_run_unprivileged (struct imp_state *imp, struct kv *kv)
         imp_die (1, "run: permission denied");
 
     kv_env = get_run_env (kv, cf_get_in (cf_run, "allowed-environment"));
+    if (!kv_env)
+        imp_die (1, "run: error processing command environment");
     imp_run (imp, imp->argv[2], cf_run, kv_env);
 
     return 0;
