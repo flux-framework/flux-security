@@ -150,7 +150,7 @@ static struct kv *get_run_env (struct kv *kv, const cf_t *allowed_env)
                 "FLUX_OWNER_USERID",
                 KV_INT64,
                 (int64_t) getuid()) < 0)
-        imp_die (1, "failed to put FLUX_IMP_USERID in environment");
+        imp_die (1, "failed to put FLUX_OWNER_USERID in environment");
 
     return kv_env;
 }
