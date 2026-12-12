@@ -140,8 +140,10 @@ static struct kv *get_run_env (struct kv *kv, const cf_t *allowed_env)
     if (!(kv_env = kv_split (kv, "IMP_RUN_ENV_")))
         return NULL;
 
-    if (kv_filter (kv_env, run_env_var_keep, (void *) allowed_env) < 0)
-        imp_die (1, "run: failed to filter environment");
+    if (kv_filter (kv_env, run_env_var_keep, (void *) allowed_env) < 0) {
+        kv_destroy (kv_env);
+        return NULL;
+    }
 
     /*  Capture uid that ran the imp as the "owner" */
     if (kv_put (kv_env,
