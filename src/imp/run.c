@@ -150,7 +150,7 @@ static struct kv *get_run_env (struct kv *kv, const cf_t *allowed_env)
                 "FLUX_OWNER_USERID",
                 KV_INT64,
                 (int64_t) getuid()) < 0)
-        imp_die (1, "failed to put FLUX_OWNER_USERID in environment");
+        imp_die (1, "run: failed to put FLUX_OWNER_USERID in environment");
 
     return kv_env;
 }
@@ -190,7 +190,7 @@ imp_run (struct imp_state *imp,
                 "PATH",
                 KV_STRING,
                 "/usr/sbin:/usr/bin:/sbin:/bin") < 0)
-        imp_die (1, "failed to put default PATH in environment");
+        imp_die (1, "run: failed to put default PATH in environment");
 
     if (kv_expand_environ (kv_env, &env) < 0)
         imp_die (1, "Unable to set %s environment", name);
