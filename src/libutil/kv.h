@@ -64,6 +64,8 @@ int kv_delete (struct kv *kv, const char *key);
 /* Call 'keep' for each entry in kv, in order, and remove the entries for
  * which it returns false.  'key' may be passed to kv_typeof() and the
  * kv_val_*() accessors.  'keep' must not modify kv.
+ * 'keep' cannot report errors. A callback that needs to fail safely
+ * should return false to drop the entry.
  * Return 0 on success, -1 on failure with errno set:
  *   EINVAL - invalid argument or corrupt kv object
  * On failure, kv may have been partially filtered.

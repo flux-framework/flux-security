@@ -158,16 +158,14 @@ static int entry_length (const char *entry, int maxlen)
     return keylen + vallen + 2;
 }
 
-int kv_delete (struct kv *kv, const char *key)
+/* Remove 'entry', which must point to the start of an entry in kv->buf.
+ * Return 0 on success, -1 on invalid entry with errno set to EINVAL.
+ */
+static int kv_delete_entry (struct kv *kv, const char *entry)
 {
-    const char *entry;
-    int entry_offset;
-    int entry_len;
+    int entry_offset = entry - kv->buf;
+    int entry_len = entry_length (entry, kv->len - entry_offset);
 
-    if (!(entry = kv_find (kv, key, KV_UNKNOWN)))
-        return -1;
-    entry_offset = entry - kv->buf;
-    entry_len = entry_length (entry, kv->len - entry_offset);
     if (entry_len < 0) {
         errno = EINVAL;
         return -1;
@@ -177,6 +175,15 @@ int kv_delete (struct kv *kv, const char *key)
              kv->len - entry_offset - entry_len);
     kv->len -= entry_len;
     return 0;
+}
+
+int kv_delete (struct kv *kv, const char *key)
+{
+    const char *entry;
+
+    if (!(entry = kv_find (kv, key, KV_UNKNOWN)))
+        return -1;
+    return kv_delete_entry (kv, entry);
 }
 
 int kv_filter (struct kv *kv, kv_filter_f keep, void *arg)
@@ -200,12 +207,8 @@ int kv_filter (struct kv *kv, kv_filter_f keep, void *arg)
         }
         if (keep (entry, arg))
             offset += entry_len;
-        else {
-            memmove (kv->buf + offset,
-                     kv->buf + offset + entry_len,
-                     kv->len - offset - entry_len);
-            kv->len -= entry_len;
-        }
+        else if (kv_delete_entry (kv, entry) < 0)
+            return -1;
     }
     return 0;
 }

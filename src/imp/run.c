@@ -140,15 +140,17 @@ static struct kv *get_run_env (struct kv *kv, const cf_t *allowed_env)
     if (!(kv_env = kv_split (kv, "IMP_RUN_ENV_")))
         return NULL;
 
-    if (kv_filter (kv_env, run_env_var_keep, (void *) allowed_env) < 0)
-        imp_die (1, "run: failed to filter environment");
+    if (kv_filter (kv_env, run_env_var_keep, (void *) allowed_env) < 0) {
+        kv_destroy (kv_env);
+        return NULL;
+    }
 
     /*  Capture uid that ran the imp as the "owner" */
     if (kv_put (kv_env,
                 "FLUX_OWNER_USERID",
                 KV_INT64,
                 (int64_t) getuid()) < 0)
-        imp_die (1, "failed to put FLUX_IMP_USERID in environment");
+        imp_die (1, "run: failed to put FLUX_OWNER_USERID in environment");
 
     return kv_env;
 }
@@ -188,7 +190,7 @@ imp_run (struct imp_state *imp,
                 "PATH",
                 KV_STRING,
                 "/usr/sbin:/usr/bin:/sbin:/bin") < 0)
-        imp_die (1, "failed to put default PATH in environment");
+        imp_die (1, "run: failed to put default PATH in environment");
 
     if (kv_expand_environ (kv_env, &env) < 0)
         imp_die (1, "Unable to set %s environment", name);
@@ -430,6 +432,8 @@ int imp_run_unprivileged (struct imp_state *imp, struct kv *kv)
         imp_die (1, "run: permission denied");
 
     kv_env = get_run_env (kv, cf_get_in (cf_run, "allowed-environment"));
+    if (!kv_env)
+        imp_die (1, "run: error processing command environment");
     imp_run (imp, imp->argv[2], cf_run, kv_env);
 
     return 0;
