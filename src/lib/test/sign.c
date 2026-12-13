@@ -641,6 +641,45 @@ char *make_dup_header (const char *key, const char *val, int64_t ival)
     return dst;
 }
 
+/* Build a valid version 1 header with 'count' entries in total, by adding
+ * junk keys with empty string values to the required keys.
+ */
+char *make_big_header (int count)
+{
+    struct kv *header;
+    const char *src;
+    int srclen;
+    char *dst;
+    int dstlen;
+    char key[32];
+    int i;
+
+    if (!(header = kv_create ()))
+        BAIL_OUT ("kv_create: %s", strerror (errno));
+    if (kv_put (header, "version", KV_INT64, (int64_t)1) < 0
+        || kv_put (header, "userid", KV_INT64, (int64_t)getuid ()) < 0
+        || kv_put (header, "mechanism", KV_STRING, "none") < 0)
+        BAIL_OUT ("kv_put: %s", strerror (errno));
+    for (i = 3; i < count; i++) {
+        snprintf (key, sizeof (key), "k%d", i);
+        if (kv_put (header, key, KV_STRING, "") < 0)
+            BAIL_OUT ("kv_put: %s", strerror (errno));
+    }
+    if (kv_encode (header, &src, &srclen) < 0)
+        BAIL_OUT ("kv_encode: %s", strerror (errno));
+    dstlen = sodium_base64_ENCODED_LEN (srclen,
+                                        sodium_base64_VARIANT_ORIGINAL);
+    if (!(dst = malloc (dstlen)))
+        BAIL_OUT ("malloc failed");
+    sodium_bin2base64 (dst,
+                       dstlen,
+                       (const unsigned char *)src,
+                       srclen,
+                       sodium_base64_VARIANT_ORIGINAL);
+    kv_destroy (header);
+    return dst;
+}
+
 /* Return header of signature 's' decoded as a kv object.
  */
 struct kv *get_header (const char *s)
@@ -908,6 +947,51 @@ void test_class_api (flux_security_t *ctx)
         "flux_sign_unwrap undefined flag fails with EINVAL");
 }
 
+void test_header_limit (flux_security_t *ctx)
+{
+    char *header;
+    char *input;
+    size_t size;
+    const void *outbuf;
+    int outsz;
+
+    /* A header at the entry limit is accepted.
+     */
+    header = make_big_header (256);
+    size = strlen (header) + 16;
+    if (!(input = malloc (size)))
+        BAIL_OUT ("malloc failed");
+    snprintf (input, size, "%s.aGkK.none", header);
+    ok (flux_sign_unwrap (ctx, input, &outbuf, &outsz, NULL, 0) == 0
+        && outsz == 3
+        && !memcmp (outbuf, "hi\n", 3),
+        "flux_sign_unwrap works with 256 header entries");
+    free (input);
+    free (header);
+
+    /* A header over the limit is rejected, even with NOVERIFY.
+     */
+    header = make_big_header (257);
+    size = strlen (header) + 16;
+    if (!(input = malloc (size)))
+        BAIL_OUT ("malloc failed");
+    snprintf (input, size, "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx,
+                          input,
+                          NULL,
+                          NULL,
+                          NULL,
+                          FLUX_SIGN_NOVERIFY) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap with 257 header entries fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    ok (strstr (flux_security_last_error (ctx), "entries") != NULL,
+        "and the error mentions the entry limit");
+    free (input);
+    free (header);
+}
+
 int main (int argc, char *argv[])
 {
     flux_security_t *ctx;
@@ -927,6 +1011,7 @@ int main (int argc, char *argv[])
     test_corner (ctx);
     test_class (ctx);
     test_class_api (ctx);
+    test_header_limit (ctx);
     flux_security_destroy (ctx);
 
     cfpath_fini ();
