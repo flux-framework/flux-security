@@ -53,12 +53,14 @@ extern "C" {
 
 enum {
     FLUX_SIGN_NOVERIFY = 1,   // flux_sign_unwrap() need not verify signature
+    FLUX_SIGN_CLASS_MESSAGE = 2, // signature is of the RFC 39 message class
 };
 
 /* Sign payload/payloadsz, returning a NULL terminated string
  * suitable for feeding into flux_sign_unwrap().  The returned string
  * remains valid until the next call to flux_sign_wrap() or 'ctx'
- * is destroyed.  'flags' currently must be set to 0.
+ * is destroyed.  'flags' may be set to 0 to create a jobspec class
+ * signature, or FLUX_SIGN_CLASS_MESSAGE to create a message class signature.
  * If 'mech_type' is NULL, use the configured 'default-type'.
  * On error, NULL is returned and context error state is updated.
  */
@@ -85,8 +87,10 @@ const char *flux_sign_wrap_as (flux_security_t *ctx,
  * or 'ctx' is destroyed.  If 'userid' is non-NULL, the userid that
  * signed 'input' is returned.  'flags' may be set to 0, or if signature
  * validation is not required, it may be set to FLUX_SIGN_NOVERIFY.
- * On success, 0 is returned; on error, -1 is returned and context error
- * state is updated.
+ * A jobspec class signature is expected unless FLUX_SIGN_CLASS_MESSAGE
+ * is set in 'flags', in which case a message class signature is expected.
+ * A signature of any other class is rejected.  On success, 0 is returned;
+ * on error, -1 is returned and context error state is updated.
  */
 int flux_sign_unwrap (flux_security_t *ctx, const char *input,
                       const void **payload, int *payloadsz,

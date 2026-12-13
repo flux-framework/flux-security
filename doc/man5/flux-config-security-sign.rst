@@ -40,6 +40,10 @@ max-ttl
    An integer value that defines the length of time, in seconds, that a
    signature should remain valid.  In effect, it limits the amount of time
    a job can be pending in the queue.   Recommended value: 1209600 (2 weeks).
+   It applies only to RFC 39 *jobspec* class signatures.  The lifetime of a
+   *message* class signature is defined by the mechanism.  For ``munge``, it
+   is the MUNGE default credential time-to-live, which is changed by
+   configuring MUNGE, subject to its constraints.  See :linux:man8:`munged`.
 
 default-type
    A string value that defines the default mechanism used to sign jobs if the

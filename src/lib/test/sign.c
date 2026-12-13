@@ -18,6 +18,7 @@
 
 #include "src/libtap/tap.h"
 #include "src/libutil/kv.h"
+#include "src/libutil/macros.h"
 
 #include "src/lib/sign.h"
 
@@ -397,7 +398,7 @@ void test_badheader (flux_security_t *ctx)
     diag ("%s", flux_security_last_error (ctx));
     free (header);
 
-    header = make_header (2, "none", getuid ());
+    header = make_header (42, "none", getuid ());
     snprintf (input, sizeof (input), "%s.aGkK.none", header);
     errno = 0;
     ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL, 0) < 0
@@ -559,6 +560,354 @@ void test_corner (flux_security_t *ctx)
     free (cpy);
 }
 
+/* Like make_header() but always adds a class key.  If 'class' is NULL,
+ * the class key is added with an integer value instead of a string.
+ */
+char *make_class_header (int64_t version, const char *class)
+{
+    struct kv *header;
+    const char *src;
+    int srclen;
+    char *dst;
+    int dstlen;
+    int rc;
+
+    if (!(header = kv_create ()))
+        BAIL_OUT ("kv_create: %s", strerror (errno));
+    if (class)
+        rc = kv_put (header, "class", KV_STRING, class);
+    else
+        rc = kv_put (header, "class", KV_INT64, (int64_t)42);
+    if (rc < 0
+        || kv_put (header, "version", KV_INT64, version) < 0
+        || kv_put (header, "userid", KV_INT64, (int64_t)getuid ()) < 0
+        || kv_put (header, "mechanism", KV_STRING, "none") < 0)
+        BAIL_OUT ("kv_put: %s", strerror (errno));
+    if (kv_encode (header, &src, &srclen) < 0)
+       BAIL_OUT ("kv_encode: %s", strerror (errno));
+    dstlen = sodium_base64_ENCODED_LEN (srclen,
+                                        sodium_base64_VARIANT_ORIGINAL);
+    if (!(dst = malloc (dstlen)))
+        BAIL_OUT ("malloc failed");
+    sodium_bin2base64 (dst, dstlen, (const unsigned char *)src, srclen,
+                       sodium_base64_VARIANT_ORIGINAL);
+    kv_destroy (header);
+    return dst;
+}
+
+/* Build a header consisting of a valid version 2 message class header
+ * followed by a second copy of 'key' with string value 'val' or, if 'val'
+ * is NULL, int64 value 'ival'.  kv_put() replaces an existing key, so the
+ * duplicate is created by concatenating two encoded kv buffers.
+ */
+char *make_dup_header (const char *key, const char *val, int64_t ival)
+{
+    struct kv *h1;
+    struct kv *h2;
+    const char *src1, *src2;
+    int len1, len2;
+    char buf[1024];
+    char *dst;
+    int dstlen;
+    int rc;
+
+    if (!(h1 = kv_create ()) || !(h2 = kv_create ()))
+        BAIL_OUT ("kv_create: %s", strerror (errno));
+    if (kv_put (h1, "version", KV_INT64, (int64_t)2) < 0
+        || kv_put (h1, "class", KV_STRING, "message") < 0
+        || kv_put (h1, "userid", KV_INT64, (int64_t)getuid ()) < 0
+        || kv_put (h1, "mechanism", KV_STRING, "none") < 0)
+        BAIL_OUT ("kv_put: %s", strerror (errno));
+    if (val)
+        rc = kv_put (h2, key, KV_STRING, val);
+    else
+        rc = kv_put (h2, key, KV_INT64, ival);
+    if (rc < 0)
+        BAIL_OUT ("kv_put: %s", strerror (errno));
+    if (kv_encode (h1, &src1, &len1) < 0 || kv_encode (h2, &src2, &len2) < 0)
+        BAIL_OUT ("kv_encode: %s", strerror (errno));
+    if (len1 + len2 > (int)sizeof (buf))
+        BAIL_OUT ("header buffer overflow");
+    memcpy (buf, src1, len1);
+    memcpy (buf + len1, src2, len2);
+    dstlen = sodium_base64_ENCODED_LEN (len1 + len2,
+                                        sodium_base64_VARIANT_ORIGINAL);
+    if (!(dst = malloc (dstlen)))
+        BAIL_OUT ("malloc failed");
+    sodium_bin2base64 (dst, dstlen, (const unsigned char *)buf, len1 + len2,
+                       sodium_base64_VARIANT_ORIGINAL);
+    kv_destroy (h1);
+    kv_destroy (h2);
+    return dst;
+}
+
+/* Return header of signature 's' decoded as a kv object.
+ */
+struct kv *get_header (const char *s)
+{
+    const char *p;
+    char buf[1024];
+    size_t len;
+    struct kv *header;
+
+    if (!(p = strchr (s, '.')))
+        BAIL_OUT ("signature has no header delimiter");
+    if (sodium_base642bin ((unsigned char *)buf, sizeof (buf), s, p - s,
+                           NULL, &len, NULL,
+                           sodium_base64_VARIANT_ORIGINAL) < 0)
+        BAIL_OUT ("header base64 decode failed");
+    if (!(header = kv_decode (buf, len)))
+        BAIL_OUT ("kv_decode: %s", strerror (errno));
+    return header;
+}
+
+void test_class (flux_security_t *ctx)
+{
+    const char *s;
+    char *jobspec;
+    char *message;
+    char *header;
+    char input[2048];
+    struct kv *kv;
+    int64_t version;
+    const char *class;
+    const char *outmsg;
+    int outmsgsz;
+
+    /* Jobspec class (default) is unchanged: version 1, no class key.
+     */
+    if (!(s = flux_sign_wrap (ctx, "foo", 3, NULL, 0)))
+        BAIL_OUT ("flux_sign_wrap: %s", flux_security_last_error (ctx));
+    if (!(jobspec = strdup (s)))
+        BAIL_OUT ("strdup failed");
+    kv = get_header (jobspec);
+    ok (kv_get (kv, "version", KV_INT64, &version) == 0 && version == 1,
+        "jobspec class signature has version=1");
+    ok (kv_get (kv, "class", KV_STRING, &class) < 0,
+        "jobspec class signature has no class key");
+    kv_destroy (kv);
+
+    /* Message class: version 2, class=message.
+     */
+    s = flux_sign_wrap (ctx, "foo", 3, NULL, FLUX_SIGN_CLASS_MESSAGE);
+    ok (s != NULL,
+        "flux_sign_wrap FLUX_SIGN_CLASS_MESSAGE works");
+    if (!s)
+        BAIL_OUT ("flux_sign_wrap: %s", flux_security_last_error (ctx));
+    if (!(message = strdup (s)))
+        BAIL_OUT ("strdup failed");
+    kv = get_header (message);
+    ok (kv_get (kv, "version", KV_INT64, &version) == 0 && version == 2,
+        "message class signature has version=2");
+    ok (kv_get (kv, "class", KV_STRING, &class) == 0
+        && streq (class, "message"),
+        "message class signature has class=message");
+    kv_destroy (kv);
+
+    outmsg = NULL;
+    outmsgsz = 0;
+    ok (flux_sign_unwrap (ctx, message, (const void **)&outmsg, &outmsgsz,
+                          NULL, FLUX_SIGN_CLASS_MESSAGE) == 0
+        && outmsgsz == 3 && outmsg && !memcmp (outmsg, "foo", 3),
+        "flux_sign_unwrap FLUX_SIGN_CLASS_MESSAGE works on message class");
+    ok (flux_sign_unwrap (ctx, message, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_NOVERIFY) == 0,
+        "flux_sign_unwrap FLUX_SIGN_CLASS_MESSAGE|NOVERIFY works");
+
+    /* Class mismatch in both directions.
+     */
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, message, NULL, NULL, NULL, 0) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap of message class as jobspec fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, message, NULL, NULL, NULL,
+                          FLUX_SIGN_NOVERIFY) < 0
+        && errno == EINVAL,
+        "the class is checked even with FLUX_SIGN_NOVERIFY");
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, jobspec, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap of jobspec class as message fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+
+    /* Hand-constructed headers.
+     */
+    header = make_class_header (2, "jobspec");
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL, 0) == 0,
+        "flux_sign_unwrap accepts version=2 class=jobspec as jobspec");
+    free (header);
+
+    header = make_class_header (2, "foo");
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL, 0) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap version=2 class=unknown fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    free (header);
+
+    header = make_header (2, "none", getuid ());
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap version=2 class=missing fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    free (header);
+
+    header = make_class_header (1, "message");
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap version=1 with class key fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    free (header);
+
+    header = make_class_header (3, "message");
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap version=3 fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    free (header);
+
+    /* A class key of the wrong type is still a class key.
+     */
+    header = make_class_header (1, NULL);
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL, 0) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap version=1 with non-string class fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    free (header);
+
+    header = make_class_header (2, NULL);
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap version=2 with non-string class fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    ok (strstr (flux_security_last_error (ctx), "class is not a string")
+            != NULL,
+        "and the error says the class is not a string");
+    free (header);
+
+    /* Duplicate keys are rejected, so the header cannot be read
+     * differently by an implementation that takes the last match.
+     */
+    header = make_dup_header ("class", "jobspec", 0);
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap with duplicate class key fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    ok (strstr (flux_security_last_error (ctx), "duplicate") != NULL,
+        "and the error mentions duplicate keys");
+    free (header);
+
+    header = make_dup_header ("version", NULL, 1);
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap with duplicate version key fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    free (header);
+
+    header = make_dup_header ("class", "message", 0);
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_NOVERIFY) < 0
+        && errno == EINVAL,
+        "duplicate keys are rejected even if values agree and NOVERIFY");
+    diag ("%s", flux_security_last_error (ctx));
+    free (header);
+
+    free (jobspec);
+    free (message);
+}
+
+void test_class_api (flux_security_t *ctx)
+{
+    const char *s;
+    const char *mech_type;
+    int64_t userid;
+
+    /* flux_sign_wrap_as() with message class.  The none mechanism checks
+     * the real userid, so a signature made as another user fails to verify,
+     * but the class is still checked first, even with NOVERIFY.
+     */
+    s = flux_sign_wrap_as (ctx, 42, "foo", 3, NULL, FLUX_SIGN_CLASS_MESSAGE);
+    ok (s != NULL,
+        "flux_sign_wrap_as FLUX_SIGN_CLASS_MESSAGE works");
+    if (!s)
+        BAIL_OUT ("flux_sign_wrap_as: %s", flux_security_last_error (ctx));
+    userid = 0;
+    ok (flux_sign_unwrap (ctx, s, NULL, NULL, &userid,
+                          FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_NOVERIFY) == 0
+        && userid == 42,
+        "flux_sign_unwrap NOVERIFY returns userid of message class signature");
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, s, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE) < 0
+        && errno == EINVAL,
+        "message class none signature with wrong userid fails to verify");
+    diag ("%s", flux_security_last_error (ctx));
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, s, NULL, NULL, NULL, FLUX_SIGN_NOVERIFY) < 0
+        && errno == EINVAL,
+        "message class signature fails as jobspec even with NOVERIFY");
+
+    /* flux_sign_unwrap_anymech() also checks the class.
+     */
+    s = flux_sign_wrap (ctx, "foo", 3, NULL, FLUX_SIGN_CLASS_MESSAGE);
+    if (!s)
+        BAIL_OUT ("flux_sign_wrap: %s", flux_security_last_error (ctx));
+    mech_type = NULL;
+    ok (flux_sign_unwrap_anymech (ctx, s, NULL, NULL, &mech_type, NULL,
+                                  FLUX_SIGN_CLASS_MESSAGE) == 0
+        && mech_type != NULL
+        && streq (mech_type, "none"),
+        "flux_sign_unwrap_anymech FLUX_SIGN_CLASS_MESSAGE works");
+    errno = 0;
+    ok (flux_sign_unwrap_anymech (ctx, s, NULL, NULL, NULL, NULL, 0) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap_anymech of message class as jobspec fails");
+    diag ("%s", flux_security_last_error (ctx));
+
+    /* Flag validation.
+     */
+    errno = 0;
+    ok (flux_sign_wrap (ctx, "foo", 3, NULL,
+                        FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_NOVERIFY) == NULL
+        && errno == EINVAL,
+        "flux_sign_wrap FLUX_SIGN_NOVERIFY fails with EINVAL");
+    errno = 0;
+    ok (flux_sign_wrap (ctx, "foo", 3, NULL, 4) == NULL && errno == EINVAL,
+        "flux_sign_wrap undefined flag fails with EINVAL");
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, s, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE | 4) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap undefined flag fails with EINVAL");
+}
+
 int main (int argc, char *argv[])
 {
     flux_security_t *ctx;
@@ -576,6 +925,8 @@ int main (int argc, char *argv[])
     test_badpayload (ctx);
     test_badsignature (ctx);
     test_corner (ctx);
+    test_class (ctx);
+    test_class_api (ctx);
     flux_security_destroy (ctx);
 
     cfpath_fini ();

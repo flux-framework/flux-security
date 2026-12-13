@@ -10,7 +10,7 @@
 
 /* verify.c - verify signed content on stdin
  *
- * Usage: verify <input >output
+ * Usage: verify [--message] <input >output
  */
 
 #if HAVE_CONFIG_H
@@ -63,9 +63,12 @@ int main (int argc, char **argv)
     int64_t userid;
     const char *payload;
     int payloadsz;
+    int flags = 0;
 
-    if (argc != 1)
-        die ("Usage: verify <input >output");
+    if (argc == 2 && !strcmp (argv[1], "--message"))
+        flags = FLUX_SIGN_CLASS_MESSAGE;
+    else if (argc != 1)
+        die ("Usage: verify [--message] <input >output");
 
     if (!(ctx = flux_security_create (0)))
         die ("flux_security_create");
@@ -78,7 +81,7 @@ int main (int argc, char **argv)
         buf[--buflen] = '\0';
 
     if (flux_sign_unwrap (ctx, buf, (const void **)&payload, &payloadsz,
-                          &userid, 0) < 0)
+                          &userid, flags) < 0)
         die ("flux_sign_unwrap: %s", flux_security_last_error (ctx));
 
     if (payload)
