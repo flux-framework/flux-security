@@ -596,3 +596,8 @@ nvidia
 pts
 dlopen
 umask
+keyctl
+keyinit
+keyring
+keyrings
+seccomp
