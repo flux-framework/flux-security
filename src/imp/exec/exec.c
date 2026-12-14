@@ -48,6 +48,7 @@
 #include "src/libutil/macros.h"
 #include "src/libutil/kv.h"
 #include "src/libutil/sd_notify.h"
+#include "src/libutil/closefrom.h"
 #include "src/lib/context.h"
 #include "src/lib/sign.h"
 
@@ -353,6 +354,15 @@ static void __attribute__((noreturn)) imp_exec (struct imp_exec *exec)
 
     if (kv_expand_argv (exec->args, &argv) < 0)
         imp_die (1, "exec: failed to expand argv");
+
+    /*  Close descriptors inherited from the IMP caller so they are not
+     *   passed to a job shell running as a different user. The job shell
+     *   only needs stdin, stdout, and stderr.
+     */
+    if (fd_closefrom (STDERR_FILENO + 1) < 0)
+        imp_die (1,
+                 "exec: failed to close file descriptors: %s",
+                 strerror (errno));
 
     execvp (exec->shell, argv);
 

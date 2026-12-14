@@ -66,6 +66,7 @@
 #include "src/libutil/kv.h"
 #include "src/libutil/path.h"
 #include "src/libutil/sd_notify.h"
+#include "src/libutil/closefrom.h"
 
 #include "imp_log.h"
 #include "imp_state.h"
@@ -235,6 +236,14 @@ imp_run (struct imp_state *imp,
          * command group or world writable. A stricter umask is kept.
          */
         umask (umask (0) | 022);
+
+        /*  Close descriptors inherited from the IMP caller so they are
+         *   not passed to a command running as root.
+         */
+        if (fd_closefrom (STDERR_FILENO + 1) < 0)
+            imp_die (1,
+                     "run: failed to close file descriptors: %s",
+                     strerror (errno));
 
         args[0] = path;
         args[1] = NULL;
