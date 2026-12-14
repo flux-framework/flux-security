@@ -43,6 +43,10 @@ COMMANDS
   Description of **run** command configuration can be found in
   :man5:`flux-config-security-imp`.
 
+Before executing the job shell or **run** command, the IMP closes all
+file descriptors other than stdin, stdout, and stderr, so descriptors
+open in the calling instance are not passed on.
+
 
 SECURITY NOTES
 ==============
