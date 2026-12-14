@@ -66,6 +66,12 @@ exec /usr/bin/env
 EOF
 chmod +x printenv.sh
 
+cat <<EOF >lsfd.sh
+#!/bin/sh
+exec ls /proc/self/fd
+EOF
+chmod +x lsfd.sh
+
 cat <<'EOF' >selfkill.sh
 #!/bin/sh
 kill -$1 $$
@@ -137,7 +143,7 @@ test_expect_success 'create configs for flux-imp exec and signer' '
 	allowed-users = [ "$(whoami)" ]
 	allowed-shells = [ "id", "echo", "$(pwd)/sleeper.sh",
 	                   "$(pwd)/printenv.sh", "$(pwd)/linger.sh",
-	                   "$(pwd)/selfkill.sh" ]
+	                   "$(pwd)/selfkill.sh", "$(pwd)/lsfd.sh" ]
 	allow-unprivileged-exec = true
 	EOF
 	sed "s|allow-unprivileged-exec = true|&\\
@@ -315,6 +321,36 @@ test_expect_success SUDO 'flux-imp exec does not leak environment under sudo' '
 	grep "^FLUX_URI=local:///test/uri$" env-sudo.out &&
 	test_expect_code 1 grep "^FLUX_CONNECTOR_PATH=" env-sudo.out &&
 	test_expect_code 1 grep "^OTHER_VAR=" env-sudo.out
+'
+#  The job shell runs as a different user than the IMP caller, so it
+#  must not inherit descriptors other than stdin, stdout, and stderr.
+#  Check that fd 7 is open in the caller too, so the test is not vacuous.
+test_expect_success 'flux-imp exec closes inherited file descriptors' '
+	(
+	  exec 7</dev/null &&
+	  ./lsfd.sh >fd-caller.out &&
+	  fake_input_sign_none | \
+	    env FLUX_IMP_CONFIG_PATTERN=sign-none.toml \
+	      $flux_imp exec $(pwd)/lsfd.sh arg >fd-exec.out
+	) &&
+	test_debug "cat fd-exec.out" &&
+	grep "^7$" fd-caller.out &&
+	grep "^2$" fd-exec.out &&
+	test_expect_code 1 grep "^7$" fd-exec.out
+'
+#  sudo(8) closes descriptors above 2 itself, so open fd 7 in a shell
+#  run under sudo, then exec the IMP from that shell.
+test_expect_success SUDO \
+	'flux-imp exec closes inherited file descriptors under sudo' '
+	$SUDO sh -c "exec 7</dev/null && ./lsfd.sh" >fd-sudo-caller.out &&
+	fake_input_sign_none | \
+	  $SUDO FLUX_IMP_CONFIG_PATTERN=sign-none.toml \
+	    sh -c "exec 7</dev/null && \
+	           exec $flux_imp exec $(pwd)/lsfd.sh arg" >fd-sudo.out &&
+	test_debug "cat fd-sudo.out" &&
+	grep "^7$" fd-sudo-caller.out &&
+	grep "^2$" fd-sudo.out &&
+	test_expect_code 1 grep "^7$" fd-sudo.out
 '
 test_expect_success SUDO 'flux-imp exec: user must be in allowed-shells' '
 	test_must_fail imp_exec_sign_none printf good >badshell.log 2>&1 &&
