@@ -139,6 +139,13 @@ AC_CHECK_HEADERS( \
 AC_CHECK_HEADER([linux/bpf.h], [],
   [AC_MSG_FAILURE([linux/bpf.h not found (install linux-libc-dev or kernel-headers)])]
 )
+AC_CHECK_HEADER([linux/keyctl.h], [],
+  [AC_MSG_FAILURE([linux/keyctl.h not found (install linux-libc-dev or kernel-headers)])]
+)
+AC_CHECK_DECL([SYS_keyctl], [],
+  [AC_MSG_FAILURE([SYS_keyctl not defined in sys/syscall.h])],
+  [#include <sys/syscall.h>]
+)
 
 #
 #  Checks for functions
