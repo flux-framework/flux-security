@@ -37,7 +37,8 @@
  *  - FLUX_JOB_USERID
  *  - FLUX_JOB_RANKS
  *
- *  - switch uid and gid to effective uid gid
+ *  - switch to uid and gid 0 with no supplementary groups, and add
+ *    022 to the umask
  *
  *  - wait for child to terminate successfully
  *
@@ -59,6 +60,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <pwd.h>
+#include <grp.h>
 #include <signal.h>
 
 #include "src/libutil/kv.h"
@@ -217,9 +219,22 @@ imp_run (struct imp_state *imp,
         if (setpgrp () < 0)
             imp_die (1, "setpgrp: %s", strerror (errno));
 
-        if (setuid (geteuid()) < 0
-            || setgid (getegid()) < 0)
-            imp_die (1, "setuid: %s", strerror (errno));
+        /* Run the command as root with root's group and no supplementary
+         * groups, not the instance owner's. Skip this in unprivileged
+         * test mode (imp->ps == NULL), where it would fail.
+         */
+        if (imp->ps) {
+            if (setgroups (0, NULL) < 0)
+                imp_die (1, "run: setgroups: %s", strerror (errno));
+            if (setresgid (0, 0, 0) < 0)
+                imp_die (1, "run: setresgid: %s", strerror (errno));
+            if (setresuid (0, 0, 0) < 0)
+                imp_die (1, "run: setresuid: %s", strerror (errno));
+        }
+        /* Do not let the caller's umask make files created by the
+         * command group or world writable. A stricter umask is kept.
+         */
+        umask (umask (0) | 022);
 
         args[0] = path;
         args[1] = NULL;

@@ -67,6 +67,8 @@ test_expect_success 'create test shell scripts' '
 	echo ruid=\$(id -r -u)
 	echo gid=\$(id -g)
 	echo rgid=\$(id -r -g)
+	echo groups=\$(id -G)
+	echo umask=\$(umask)
 	env
 	EOF
 	chmod +x $TESTDIR/test.sh &&
@@ -137,6 +139,37 @@ test_expect_success SUDO 'flux-imp run: works under sudo' '
 	grep ^ruid=0 sudo-run.out &&
 	grep ^rgid=0 sudo-run.out &&
 	grep ^USER=root sudo-run.out
+'
+#  sudo(8) resets the groups and egid, and never makes the umask looser
+#  than 022, so run flux-imp from a root shell that sets umask 000 and
+#  the caller's egid and groups, to simulate a setuid (but not setgid)
+#  IMP invoked by the instance owner. Check that setpriv(1) supports
+#  the needed options, since some versions (e.g. BusyBox) do not.
+test_have_prereq SUDO \
+	&& $SUDO setpriv --regid=$(id -g) --groups=$(id -g) true \
+	    >/dev/null 2>&1 \
+	&& test_set_prereq SETPRIV
+test_expect_success SUDO,SETPRIV 'flux-imp run: command runs with root creds' '
+	$SUDO --preserve-env=FLUX_IMP_CONFIG_PATTERN sh -c "umask 000 && \
+	    exec setpriv --regid=$(id -g) --groups=$(id -G | tr " " ,) \
+	    $flux_imp run test" >sudo-run-creds.out 2>&1 &&
+	test_debug "cat sudo-run-creds.out" &&
+	grep ^uid=0\$ sudo-run-creds.out &&
+	grep ^ruid=0\$ sudo-run-creds.out &&
+	grep ^gid=0\$ sudo-run-creds.out &&
+	grep ^rgid=0\$ sudo-run-creds.out &&
+	grep "^groups=0\$" sudo-run-creds.out &&
+	grep ^umask=0022\$ sudo-run-creds.out
+'
+test_expect_success 'flux-imp run adds 022 to umask when unprivileged' '
+	(umask 000 && $flux_imp run test >run-umask.out 2>&1) &&
+	test_debug "cat run-umask.out" &&
+	grep ^umask=0022\$ run-umask.out
+'
+test_expect_success 'flux-imp run keeps a stricter umask' '
+	(umask 077 && $flux_imp run test >run-umask077.out 2>&1) &&
+	test_debug "cat run-umask077.out" &&
+	grep ^umask=0077\$ run-umask077.out
 '
 test_expect_success 'flux-imp run sets FLUX_OWNER_USERID' '
 	$flux_imp run test >run-test.out 2>&1 &&
