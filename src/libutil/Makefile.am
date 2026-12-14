@@ -38,7 +38,9 @@ libutil_la_SOURCES = \
 	argsplit.c \
 	argsplit.h \
 	sd_notify.c \
-	sd_notify.h
+	sd_notify.h \
+	closefrom.c \
+	closefrom.h
 
 TESTS = \
 	test_hash.t \
