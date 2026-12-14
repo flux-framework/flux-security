@@ -111,6 +111,9 @@ epilog or other script with elevated privileges:
    sub-tables might be ``[run.prolog]`` and ``[run.epilog]``, but arbitrary
    commands can also be placed here, for example if a node health check
    script or other command needs to be run with privileges.
+   The command runs with uid and gid 0 and no supplementary groups.
+   Its umask is the caller's umask with group and other write
+   permission removed (``umask | 022``).
 
 Each sub-table under ``[run]`` further supports the following keys:
 
