@@ -42,6 +42,13 @@ struct sign {
 static const int64_t sign_version = 1;
 static const int64_t sign_version_class = 2;
 
+/* Headers created by flux_sign_wrap() have at most 17 entries (curve,
+ * including the signer's cert). Limit untrusted headers to far more than
+ * that, so per-key work during unwrap such as header_has_dup_key() stays
+ * cheap.
+ */
+static const int header_max_entries = 256;
+
 static const char *class_name (int flags)
 {
     return (flags & FLUX_SIGN_CLASS_MESSAGE) ? "message" : "jobspec";
@@ -58,6 +65,18 @@ static bool header_has_key (const struct kv *header, const char *key)
             return true;
     }
     return false;
+}
+
+/* Return the number of entries in 'header'.
+ */
+static int header_count (const struct kv *header)
+{
+    const char *entry = NULL;
+    int count = 0;
+
+    while ((entry = kv_next (header, entry)))
+        count++;
+    return count;
 }
 
 /* Return true if any key appears more than once in 'header'.
@@ -497,6 +516,13 @@ static int sign_unwrap (flux_security_t *ctx,
         security_error (ctx, "sign-unwrap: header decode error: %s",
                         strerror (errno));
         return -1;
+    }
+    if (header_count (header) > header_max_entries) {
+        errno = EINVAL;
+        security_error (ctx,
+                        "sign-unwrap: header has more than %d entries",
+                        header_max_entries);
+        goto error;
     }
     if (header_has_dup_key (header)) {
         errno = EINVAL;
