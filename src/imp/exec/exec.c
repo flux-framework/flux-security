@@ -43,6 +43,8 @@
 #include <assert.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/syscall.h>
+#include <linux/keyctl.h>
 #include <jansson.h>
 
 #include "src/libutil/macros.h"
@@ -363,10 +365,57 @@ static void __attribute__((noreturn)) imp_exec (struct imp_exec *exec)
     imp_die (exit_code, "%s: %s", exec->shell, strerror (errno));
 }
 
+/*  glibc does not provide a keyctl() wrapper. Call the system call
+ *   directly rather than linking libkeyutils, as Linux-PAM's pam_keyinit
+ *   and systemd also do. This is the only place in the IMP that calls
+ *   SYS_keyctl.
+ */
+static long imp_keyctl (int cmd, unsigned long arg2, unsigned long arg3)
+{
+    return syscall (SYS_keyctl, cmd, arg2, arg3, 0UL, 0UL);
+}
+
+/*  Return the id of the session keyring without creating one, or -1.
+ *   Without a session keyring, this is the user session keyring of the
+ *   real uid, so only compare ids obtained with the same real uid.
+ */
+static long session_keyring_id (void)
+{
+    return imp_keyctl (KEYCTL_GET_KEYRING_ID,
+                       (unsigned long) KEY_SPEC_SESSION_KEYRING,
+                       0);
+}
+
+/*  Create and join a new anonymous session keyring, so the job shell
+ *   does not share the session keyring of the IMP caller, which is
+ *   inherited across fork(2) and execve(2) (see session-keyring(7)).
+ *
+ *  ENOSYS means the kernel has no keyring support. EPERM means keyctl(2)
+ *   is blocked by a seccomp policy, which the job shell inherits, so it
+ *   cannot use keyctl, add_key, or request_key either. Any other error
+ *   is fatal.
+ */
+static void join_new_session_keyring (void)
+{
+    long id;
+
+    if ((id = imp_keyctl (KEYCTL_JOIN_SESSION_KEYRING, 0, 0)) < 0) {
+        if (errno != ENOSYS
+            && errno != EPERM)
+            imp_die (1,
+                     "exec: failed to join session keyring: %s",
+                     strerror (errno));
+        imp_debug ("exec: join session keyring: %s", strerror (errno));
+        return;
+    }
+    imp_debug ("exec: joined new session keyring %ld", id);
+}
+
 int imp_exec_privileged (struct imp_state *imp, struct kv *kv)
 {
     int status;
     pid_t child;
+    long keyring_id;
     struct imp_exec *exec = imp_exec_create (imp);
     if (!exec)
         imp_die (1, "exec: failed to initialize state");
@@ -388,6 +437,11 @@ int imp_exec_privileged (struct imp_state *imp, struct kv *kv)
     /* Ensure child exited with nonzero status */
     if (privsep_wait (imp->ps) < 0)
         exit (1);
+
+    /* Record the session keyring inherited from the IMP caller, so the
+     * child can tell whether the PAM stack replaced it.
+     */
+    keyring_id = session_keyring_id ();
 
     /* Call privileged IMP plugins/containment */
     if (imp_supports_pam (exec)) {
@@ -416,12 +470,31 @@ int imp_exec_privileged (struct imp_state *imp, struct kv *kv)
     imp_set_signal_child (child);
 
     if (child == 0) {
+        long id;
+        bool keep_keyring;
 
         /* unblock all signals */
         imp_sigunblock_all ();
 
+        /* Keep the session keyring if the PAM stack replaced it, e.g.
+         * with pam_keyinit(8). Check before the uid switch, since the
+         * id may depend on the real uid.
+         */
+        id = session_keyring_id ();
+        keep_keyring = keyring_id >= 0
+                       && id >= 0
+                       && id != keyring_id;
+
         /* Irreversibly switch to user */
         imp_switch_user (exec->user_pwd->pw_uid);
+
+        /* Join a new session keyring after the uid switch, so that it
+         * is owned by the job user.
+         */
+        if (keep_keyring)
+            imp_debug ("exec: keeping session keyring from PAM");
+        else
+            join_new_session_keyring ();
 
         /* execute shell (NORETURN) */
         imp_exec (exec);

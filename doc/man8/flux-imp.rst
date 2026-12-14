@@ -43,6 +43,14 @@ COMMANDS
   Description of **run** command configuration can be found in
   :man5:`flux-config-security-imp`.
 
+**flux-imp exec** starts the job shell in a new anonymous session
+keyring owned by the job user, so it does not share the session keyring
+of the caller (see :linux:man7:`session-keyring`). If a PAM session
+module such as :linux:man8:`pam_keyinit` has already given the IMP a new
+session keyring, the job shell keeps that keyring instead. The session
+keyring is not changed if the kernel does not support keyrings or
+:linux:man2:`keyctl` is blocked by a seccomp policy.
+
 
 SECURITY NOTES
 ==============

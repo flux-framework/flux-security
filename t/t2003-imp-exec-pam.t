@@ -73,6 +73,38 @@ test_expect_success SUDO 'flux-imp exec invokes PAM stack' '
 	test_debug "cat ulimit.out" &&
 	test "$(cat ulimit.out)" = "543"
 '
+#  If pam_keyinit(8) gives the IMP a new session keyring, the job shell
+#  should keep it rather than have the IMP replace it.
+KEYCTL=$(command -v keyctl)
+test -n "$KEYCTL" \
+  && $KEYCTL session - $KEYCTL show @s >/dev/null 2>&1 \
+  && test_set_prereq KEYCTL
+for f in /lib*/security/pam_keyinit.so \
+         /lib*/*/security/pam_keyinit.so \
+         /usr/lib*/security/pam_keyinit.so \
+         /usr/lib*/*/security/pam_keyinit.so; do
+	test -f $f && test_set_prereq PAM_KEYINIT
+done
+test_expect_success SUDO,KEYCTL,PAM_KEYINIT \
+	'flux-imp exec keeps session keyring from pam_keyinit' '
+	cat >pam.d/flux <<-EOF &&
+	auth    required pam_localuser.so
+	session required pam_keyinit.so force
+	EOF
+	sed "s/^allow-sudo = true/&\\
+	log-level = \"debug\"/" sign-none.toml >sign-none-debug.toml &&
+	sed "s/sign-none.toml/sign-none-debug.toml/" imp-pam.sh \
+	    >imp-pam-debug.sh &&
+	chmod +x imp-pam-debug.sh &&
+	fake_imp_input foo | \
+	    $SUDO $KEYCTL session - sh -c "$KEYCTL id @s >keyinit-caller.out && \
+	        exec ./imp-pam-debug.sh exec bash -c \"$KEYCTL id @s\"" \
+	    >keyinit.out 2>keyinit.err &&
+	test_debug "cat keyinit-caller.out keyinit.out keyinit.err" &&
+	grep "keeping session keyring from PAM" keyinit.err &&
+	test -n "$(cat keyinit.out)" &&
+	test "$(cat keyinit.out)" != "$(cat keyinit-caller.out)"
+'
 test_expect_success SUDO 'flux-imp exec fails on PAM auth failure' '
 	cat >pam.d/flux <<-EOF &&
 	auth    required pam_deny.so

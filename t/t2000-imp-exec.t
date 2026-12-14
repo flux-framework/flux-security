@@ -66,6 +66,32 @@ exec /usr/bin/env
 EOF
 chmod +x printenv.sh
 
+#  Session keyring tests need keyctl(1) from keyutils, and a kernel and
+#  seccomp policy that allow joining a new session keyring.
+KEYCTL=$(command -v keyctl)
+test -n "$KEYCTL" \
+  && $KEYCTL session - $KEYCTL show @s >/dev/null 2>&1 \
+  && test_set_prereq KEYCTL
+
+#  Usage: keyring-caller.sh OUTFILE CMD [ARGS...]
+#  Write the current session keyring id to OUTFILE, then exec CMD. Run
+#  this under "keyctl session -" so the caller has its own session
+#  keyring, which the IMP would otherwise pass to the job shell.
+cat <<EOF >keyring-caller.sh
+#!/bin/sh
+out=\$1
+shift
+$KEYCTL id @s >\$out && exec "\$@"
+EOF
+chmod +x keyring-caller.sh
+
+cat <<EOF >keyring.sh
+#!/bin/sh
+echo id=\$($KEYCTL id @s)
+echo uid=\$($KEYCTL rdescribe @s | cut -d';' -f2)
+EOF
+chmod +x keyring.sh
+
 cat <<'EOF' >selfkill.sh
 #!/bin/sh
 kill -$1 $$
@@ -137,7 +163,7 @@ test_expect_success 'create configs for flux-imp exec and signer' '
 	allowed-users = [ "$(whoami)" ]
 	allowed-shells = [ "id", "echo", "$(pwd)/sleeper.sh",
 	                   "$(pwd)/printenv.sh", "$(pwd)/linger.sh",
-	                   "$(pwd)/selfkill.sh" ]
+	                   "$(pwd)/selfkill.sh", "$(pwd)/keyring.sh" ]
 	allow-unprivileged-exec = true
 	EOF
 	sed "s|allow-unprivileged-exec = true|&\\
@@ -315,6 +341,22 @@ test_expect_success SUDO 'flux-imp exec does not leak environment under sudo' '
 	grep "^FLUX_URI=local:///test/uri$" env-sudo.out &&
 	test_expect_code 1 grep "^FLUX_CONNECTOR_PATH=" env-sudo.out &&
 	test_expect_code 1 grep "^OTHER_VAR=" env-sudo.out
+'
+#  The job shell must not share the session keyring of the IMP caller,
+#  and the new keyring must be owned by the job user rather than root.
+test_expect_success SUDO,KEYCTL \
+	'flux-imp exec runs shell in a new session keyring' '
+	fake_input_sign_none | \
+	  $SUDO FLUX_IMP_CONFIG_PATTERN=sign-none.toml \
+	    $KEYCTL session - ./keyring-caller.sh keyring-caller.out \
+	      $flux_imp exec $(pwd)/keyring.sh arg >keyring.out &&
+	test_debug "cat keyring-caller.out keyring.out" &&
+	caller=$(cat keyring-caller.out) &&
+	shell=$(sed -n "s/^id=//p" keyring.out) &&
+	test -n "$caller" &&
+	test -n "$shell" &&
+	test "$shell" != "$caller" &&
+	grep "^uid=$(id -u)$" keyring.out
 '
 test_expect_success SUDO 'flux-imp exec: user must be in allowed-shells' '
 	test_must_fail imp_exec_sign_none printf good >badshell.log 2>&1 &&
