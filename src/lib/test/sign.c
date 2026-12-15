@@ -938,11 +938,11 @@ void test_class_api (flux_security_t *ctx)
         && errno == EINVAL,
         "flux_sign_wrap FLUX_SIGN_NOVERIFY fails with EINVAL");
     errno = 0;
-    ok (flux_sign_wrap (ctx, "foo", 3, NULL, 4) == NULL && errno == EINVAL,
+    ok (flux_sign_wrap (ctx, "foo", 3, NULL, 8) == NULL && errno == EINVAL,
         "flux_sign_wrap undefined flag fails with EINVAL");
     errno = 0;
     ok (flux_sign_unwrap (ctx, s, NULL, NULL, NULL,
-                          FLUX_SIGN_CLASS_MESSAGE | 4) < 0
+                          FLUX_SIGN_CLASS_MESSAGE | 8) < 0
         && errno == EINVAL,
         "flux_sign_unwrap undefined flag fails with EINVAL");
 }
@@ -992,6 +992,112 @@ void test_header_limit (flux_security_t *ctx)
     free (header);
 }
 
+void test_class_broadcast (flux_security_t *ctx)
+{
+    const char *s;
+    char *broadcast;
+    char *message;
+    struct kv *kv;
+    int64_t version;
+    const char *class;
+    const char *out;
+    int outsz;
+    char *header;
+    char input[2048];
+
+    /* Broadcast class: version 2, class=broadcast.
+     */
+    s = flux_sign_wrap (ctx, "foo", 3, NULL, FLUX_SIGN_CLASS_BROADCAST);
+    ok (s != NULL,
+        "flux_sign_wrap FLUX_SIGN_CLASS_BROADCAST works");
+    if (!s)
+        BAIL_OUT ("flux_sign_wrap: %s", flux_security_last_error (ctx));
+    if (!(broadcast = strdup (s)))
+        BAIL_OUT ("strdup failed");
+    kv = get_header (broadcast);
+    ok (kv_get (kv, "version", KV_INT64, &version) == 0 && version == 2,
+        "broadcast class signature has version=2");
+    ok (kv_get (kv, "class", KV_STRING, &class) == 0
+        && streq (class, "broadcast"),
+        "broadcast class signature has class=broadcast");
+    kv_destroy (kv);
+
+    out = NULL;
+    outsz = 0;
+    ok (flux_sign_unwrap (ctx, broadcast, (const void **)&out, &outsz,
+                          NULL, FLUX_SIGN_CLASS_BROADCAST) == 0
+        && outsz == 3 && out && !memcmp (out, "foo", 3),
+        "flux_sign_unwrap FLUX_SIGN_CLASS_BROADCAST works");
+    ok (flux_sign_unwrap (ctx, broadcast, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_BROADCAST | FLUX_SIGN_NOVERIFY) == 0,
+        "flux_sign_unwrap FLUX_SIGN_CLASS_BROADCAST|NOVERIFY works");
+
+    s = flux_sign_wrap (ctx, "foo", 3, NULL, FLUX_SIGN_CLASS_MESSAGE);
+    if (!s || !(message = strdup (s)))
+        BAIL_OUT ("flux_sign_wrap: %s", flux_security_last_error (ctx));
+
+    /* Class mismatch with the other classes, even with NOVERIFY.
+     */
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, broadcast, NULL, NULL, NULL,
+                          FLUX_SIGN_NOVERIFY) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap of broadcast class as jobspec fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, broadcast, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_NOVERIFY) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap of broadcast class as message fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, message, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_BROADCAST | FLUX_SIGN_NOVERIFY) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap of message class as broadcast fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+
+    header = make_class_header (2, "jobspec");
+    snprintf (input, sizeof (input), "%s.aGkK.none", header);
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, input, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_BROADCAST | FLUX_SIGN_NOVERIFY) < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap of jobspec class as broadcast fails with EINVAL");
+    diag ("%s", flux_security_last_error (ctx));
+    free (header);
+
+    /* The none mechanism checks the real userid.
+     */
+    s = flux_sign_wrap_as (ctx, 42, "foo", 3, NULL, FLUX_SIGN_CLASS_BROADCAST);
+    ok (s != NULL,
+        "flux_sign_wrap_as FLUX_SIGN_CLASS_BROADCAST works");
+    errno = 0;
+    ok (s != NULL
+        && flux_sign_unwrap (ctx, s, NULL, NULL, NULL,
+                             FLUX_SIGN_CLASS_BROADCAST) < 0
+        && errno == EINVAL,
+        "broadcast class none signature with wrong userid fails to verify");
+
+    /* At most one class may be selected.
+     */
+    errno = 0;
+    ok (flux_sign_wrap (ctx, "foo", 3, NULL,
+                        FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_CLASS_BROADCAST)
+            == NULL
+        && errno == EINVAL,
+        "flux_sign_wrap with two classes fails with EINVAL");
+    errno = 0;
+    ok (flux_sign_unwrap (ctx, broadcast, NULL, NULL, NULL,
+                          FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_CLASS_BROADCAST)
+            < 0
+        && errno == EINVAL,
+        "flux_sign_unwrap with two classes fails with EINVAL");
+
+    free (broadcast);
+    free (message);
+}
+
 int main (int argc, char *argv[])
 {
     flux_security_t *ctx;
@@ -1012,6 +1118,7 @@ int main (int argc, char *argv[])
     test_class (ctx);
     test_class_api (ctx);
     test_header_limit (ctx);
+    test_class_broadcast (ctx);
     flux_security_destroy (ctx);
 
     cfpath_fini ();
