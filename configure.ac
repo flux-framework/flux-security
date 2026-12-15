@@ -144,6 +144,7 @@ AC_CHECK_HEADER([linux/bpf.h], [],
 #  Checks for functions
 #
 AC_CHECK_FUNC([pipe2], [], AC_MSG_FAILURE([Required function pipe2 missing]))
+AC_CHECK_FUNCS([close_range])
 
 #
 #  Checks for packages

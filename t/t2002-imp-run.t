@@ -58,6 +58,9 @@ test_expect_success 'create configs for flux-imp exec and signer' '
 	allowed-users = [ "$(whoami)" ]
 	allowed-environment = [ "TEST_*", "EXACT_MATCH" ]
 	path = "$TESTDIR/sleep.sh"
+	[run.lsfd]
+	allowed-users = [ "$(whoami)" ]
+	path = "$TESTDIR/lsfd.sh"
 	EOF
 '
 test_expect_success 'create test shell scripts' '
@@ -79,6 +82,11 @@ test_expect_success 'create test shell scripts' '
 	EOF
 	cat $TESTDIR/sleep.sh &&
 	chmod +x $TESTDIR/sleep.sh &&
+	cat <<-EOF >$TESTDIR/lsfd.sh &&
+	#!/bin/sh
+	exec ls /proc/self/fd
+	EOF
+	chmod +x $TESTDIR/lsfd.sh &&
 	touch $TESTDIR/noexec.sh &&
 	chmod 600 $TESTDIR/noexec.sh
 '
@@ -86,6 +94,7 @@ test_expect_success SUDO 'set appropriate permissions for sudo based tests' '
 	$SUDO chown root.root $TESTDIR $TESTDIR/* &&
 	$SUDO chmod 755 $TESTDIR $TESTDIR/test.sh &&
 	$SUDO chmod 755 $TESTDIR $TESTDIR/sleep.sh &&
+	$SUDO chmod 755 $TESTDIR/lsfd.sh &&
 	$SUDO chmod 644 $TESTDIR/test.toml
 '
 
@@ -231,6 +240,34 @@ test_expect_success SUDO 'flux-imp run allows default job environment by default
 	grep ^FLUX_JOB_USERID=$(id -u) sudo-run-noenv.out &&
 	grep ^FLUX_JOB_RANKS=0-3 sudo-run-noenv.out &&
 	test_expect_code 1 grep ^TEST_VAR sudo-run-noenv.out
+'
+#  The command runs as root, so it must not inherit descriptors other
+#  than stdin, stdout, and stderr from the IMP caller. Check that fd 7 is
+#  open in the caller too, so the test is not vacuous.
+test_expect_success 'flux-imp run closes inherited file descriptors' '
+	(
+	  exec 7</dev/null &&
+	  $TESTDIR/lsfd.sh >run-fd-caller.out &&
+	  $flux_imp run lsfd >run-fd.out
+	) &&
+	test_debug "cat run-fd.out" &&
+	grep "^7$" run-fd-caller.out &&
+	grep "^2$" run-fd.out &&
+	test_expect_code 1 grep "^7$" run-fd.out
+'
+#  sudo(8) closes descriptors above 2 itself, so open fd 7 in a shell
+#  run under sudo, then exec the IMP from that shell.
+test_expect_success SUDO \
+	'flux-imp run closes inherited file descriptors under sudo' '
+	$SUDO sh -c "exec 7</dev/null && $TESTDIR/lsfd.sh" \
+	    >run-fd-sudo-caller.out &&
+	$SUDO FLUX_IMP_CONFIG_PATTERN=$TESTDIR/test.toml \
+	    sh -c "exec 7</dev/null && exec $flux_imp run lsfd" \
+	    >run-fd-sudo.out &&
+	test_debug "cat run-fd-sudo.out" &&
+	grep "^7$" run-fd-sudo-caller.out &&
+	grep "^2$" run-fd-sudo.out &&
+	test_expect_code 1 grep "^7$" run-fd-sudo.out
 '
 
 wait_for_file() {
