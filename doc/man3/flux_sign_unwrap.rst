@@ -13,6 +13,7 @@ SYNOPSIS
    enum {
        FLUX_SIGN_NOVERIFY = 1,
        FLUX_SIGN_CLASS_MESSAGE = 2,
+       FLUX_SIGN_CLASS_BROADCAST = 4,
    };
 
 
@@ -49,14 +50,21 @@ FLUX_SIGN_CLASS_MESSAGE
    Expect a *message* class signature instead of a *jobspec* class
    signature.
 
+FLUX_SIGN_CLASS_BROADCAST
+   Expect a *broadcast* class signature instead of a *jobspec* class
+   signature.
+
 The RFC 39 class of *input* must match the expected class, even if
 FLUX_SIGN_NOVERIFY is set.  A *jobspec* class signature is expected unless
-FLUX_SIGN_CLASS_MESSAGE is set.  When verifying a *message* class signature,
-the ``munge`` mechanism rejects an expired or replayed credential and does not
+FLUX_SIGN_CLASS_MESSAGE or FLUX_SIGN_CLASS_BROADCAST is set.  At most one
+class flag may be set.  When verifying a *message* class signature, the
+``munge`` mechanism rejects an expired or replayed credential and does not
 apply the configured ``max-ttl``, so the lifetime of the signature is that of
 the MUNGE credential, and MUNGE rejects a second verification on the same
-host while munged is running.  The ``curve`` mechanism rejects a *message*
-class signature.
+host while munged is running.  When verifying a *broadcast* class signature,
+the ``munge`` mechanism rejects an expired credential, accepts a replayed
+credential, and does not apply the configured ``max-ttl``.  The ``curve``
+mechanism rejects *message* and *broadcast* class signatures.
 
 Assignment of any of the output parameters may be suppressed by passing in
 a NULL value.
