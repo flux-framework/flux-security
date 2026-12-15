@@ -105,8 +105,8 @@ error_nomsg:
  * producing a munge credential.
  * Reserve first byte of munge payload to indicate which hash algorithm.
  * The credential uses the munge default TTL (MUNGE_OPT_TTL is not set).
- * RFC 39 requires this for the message class, whose lifetime is defined
- * entirely by munge, so do not add a TTL setting here.
+ * RFC 39 requires this for the message and broadcast classes, whose
+ * lifetime is defined entirely by munge, so do not add a TTL setting here.
  */
 static char *op_sign (flux_security_t *ctx,
                       const char *input, int inputsz, int flags)
@@ -136,8 +136,9 @@ static char *op_sign (flux_security_t *ctx,
  * - munge cred's payload matches the computed hash
  * - security header userid matches munge cred uid
  * - jobspec class: munge encode time plus configured max-ttl is not past.
- * The message class relies on munge's own TTL and replay detection instead,
- * per RFC 39.
+ * Per RFC 39, the message class relies on munge's own TTL and replay
+ * detection instead, and the broadcast class relies on munge's own TTL but
+ * accepts a replayed credential.
  */
 static int op_verify (flux_security_t *ctx, const struct kv *header,
                       const char *input, int inputsz,
@@ -153,6 +154,7 @@ static int op_verify (flux_security_t *ctx, const struct kv *header,
     time_t encode_time;
     int saved_errno;
     bool is_message = (flags & FLUX_SIGN_CLASS_MESSAGE);
+    bool is_broadcast = (flags & FLUX_SIGN_CLASS_BROADCAST);
 
     assert (sm != NULL);
 
@@ -166,9 +168,12 @@ static int op_verify (flux_security_t *ctx, const struct kv *header,
      *  EMUNGE_CRED_EXPIRED is intentionally accepted: TTL is managed
      *  independently by the flux-security max-ttl configuration.
      *  For the message class, both are failures.
+     *  For the broadcast class, only EMUNGE_CRED_REPLAYED is accepted,
+     *  since many receivers on the same node may verify one credential.
      */
     if (e != EMUNGE_SUCCESS
         && (is_message
+            || (is_broadcast && e != EMUNGE_CRED_REPLAYED)
             || (e != EMUNGE_CRED_REPLAYED && e != EMUNGE_CRED_EXPIRED))) {
         errno = EINVAL;
         security_error (ctx, "sign-munge-verify: munge_decode: %s",
@@ -204,7 +209,7 @@ static int op_verify (flux_security_t *ctx, const struct kv *header,
         security_error (ctx, "sign-munge-verify: uid mismatch");
         goto error;
     }
-    if (!is_message) {
+    if (!is_message && !is_broadcast) {
         e = munge_ctx_get (sm->munge, MUNGE_OPT_ENCODE_TIME, &encode_time);
         if (e != EMUNGE_SUCCESS) {
             errno = EINVAL;
