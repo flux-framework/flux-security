@@ -133,7 +133,32 @@ error:
  *   curve.ctime   signature creation time
  *   curve.xtime   signature expiration time
  */
-static int op_prep (flux_security_t *ctx, struct kv *header, int flags)
+/* RFC 39 does not describe the curve mechanism, so only the jobspec class,
+ * which predates classes, is supported.  There is no default case, so that
+ * -Wswitch flags a class that is not handled.  An unhandled class is
+ * rejected.
+ */
+static int check_class (flux_security_t *ctx,
+                        const char *prefix,
+                        enum sign_class class)
+{
+    switch (class) {
+        case SIGN_CLASS_JOBSPEC:
+            return 0;
+        case SIGN_CLASS_MESSAGE:
+        case SIGN_CLASS_BROADCAST:
+            break;
+    }
+    errno = EINVAL;
+    security_error (ctx, "%s: %s class is not supported",
+                    prefix,
+                    sign_class_name (class));
+    return -1;
+}
+
+static int op_prep (flux_security_t *ctx,
+                    struct kv *header,
+                    enum sign_class class)
 {
     struct sign_curve *sc = flux_security_aux_get (ctx, auxname);
     time_t ctime;
@@ -141,13 +166,8 @@ static int op_prep (flux_security_t *ctx, struct kv *header, int flags)
 
     assert (sc != NULL);
 
-    if ((flags & (FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_CLASS_BROADCAST))) {
-        errno = EINVAL;
-        security_error (ctx, "sign-curve: %s class is not supported",
-                        (flags & FLUX_SIGN_CLASS_MESSAGE) ? "message"
-                                                          : "broadcast");
+    if (check_class (ctx, "sign-curve", class) < 0)
         return -1;
-    }
     if (!sc->cert) { // load signing cert on first use
         char buf[PATH_MAX + 1];
         int bufsz = sizeof (buf);
@@ -191,7 +211,8 @@ error_nomsg:
 /* sign - sign HEADER.PAYLOAD
  */
 static char *op_sign (flux_security_t *ctx,
-                      const char *input, int inputsz, int flags)
+                      const char *input, int inputsz,
+                      enum sign_class class)
 {
     struct sign_curve *sc = flux_security_aux_get (ctx, auxname);
     char *sign;
@@ -282,7 +303,7 @@ static int verify_cert_ca (flux_security_t *ctx, struct sign_curve *sc,
  */
 static int op_verify (flux_security_t *ctx, const struct kv *header,
                       const char *input, int inputsz,
-                      const char *signature, int flags)
+                      const char *signature, enum sign_class class)
 {
     struct sign_curve *sc = flux_security_aux_get (ctx, auxname);
     struct sigcert *cert = NULL;
@@ -293,14 +314,8 @@ static int op_verify (flux_security_t *ctx, const struct kv *header,
 
     assert (sc != NULL);
 
-    if ((flags & (FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_CLASS_BROADCAST))) {
-        errno = EINVAL;
-        security_error (ctx,
-                        "sign-curve-verify: %s class is not supported",
-                        (flags & FLUX_SIGN_CLASS_MESSAGE) ? "message"
-                                                          : "broadcast");
+    if (check_class (ctx, "sign-curve-verify", class) < 0)
         return -1;
-    }
     if ((now = time (NULL)) == (time_t)-1)
         goto error;
 

@@ -49,22 +49,41 @@ static const int64_t sign_version_class = 2;
  */
 static const int header_max_entries = 256;
 
+/* RFC 39 signature classes, and the flag that selects each one.
+ */
+static const struct {
+    enum sign_class class;
+    int flag;
+    const char *name;
+} classes[] = {
+    { SIGN_CLASS_JOBSPEC,   0,                         "jobspec" },
+    { SIGN_CLASS_MESSAGE,   FLUX_SIGN_CLASS_MESSAGE,   "message" },
+    { SIGN_CLASS_BROADCAST, FLUX_SIGN_CLASS_BROADCAST, "broadcast" },
+};
+
 #define SIGN_CLASS_FLAGS (FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_CLASS_BROADCAST)
 
-/* Return true if 'flags' selects at most one signature class.
+/* Resolve the class flag in 'flags', which may select at most one class.
+ * Return 0 on success, or -1 if more than one class flag is set.
  */
-static bool valid_class (int flags)
+static int class_from_flags (int flags, enum sign_class *classp)
 {
-    return (flags & SIGN_CLASS_FLAGS) != SIGN_CLASS_FLAGS;
+    for (size_t i = 0; i < ARRAY_SIZE (classes); i++) {
+        if ((flags & SIGN_CLASS_FLAGS) == classes[i].flag) {
+            *classp = classes[i].class;
+            return 0;
+        }
+    }
+    return -1;
 }
 
-static const char *class_name (int flags)
+const char *sign_class_name (enum sign_class class)
 {
-    if ((flags & FLUX_SIGN_CLASS_MESSAGE))
-        return "message";
-    if ((flags & FLUX_SIGN_CLASS_BROADCAST))
-        return "broadcast";
-    return "jobspec";
+    for (size_t i = 0; i < ARRAY_SIZE (classes); i++) {
+        if (classes[i].class == class)
+            return classes[i].name;
+    }
+    return "unknown";
 }
 
 /* Return true if 'header' contains 'key' with a value of any type.
@@ -318,12 +337,13 @@ const char *flux_sign_wrap_as (flux_security_t *ctx,
     struct kv *header = NULL;
     char *sig = NULL;
     const struct sign_mech *mech;
+    enum sign_class class;
     int saved_errno;
 
     if (!ctx
         || userid < 0
         || (flags & ~SIGN_CLASS_FLAGS)
-        || !valid_class (flags)
+        || class_from_flags (flags, &class) < 0
         || paysz < 0 || (paysz > 0 && pay == NULL)) {
         errno = EINVAL;
         security_error (ctx, NULL);
@@ -347,9 +367,9 @@ const char *flux_sign_wrap_as (flux_security_t *ctx,
      */
     if (!(header = kv_create ()))
         goto error;
-    if ((flags & SIGN_CLASS_FLAGS)) {
+    if (class != SIGN_CLASS_JOBSPEC) {
         if (kv_put (header, "version", KV_INT64, sign_version_class) < 0
-            || kv_put (header, "class", KV_STRING, class_name (flags)) < 0)
+            || kv_put (header, "class", KV_STRING, sign_class_name (class)) < 0)
             goto error;
     }
     else {
@@ -363,7 +383,7 @@ const char *flux_sign_wrap_as (flux_security_t *ctx,
     /* Call mech->prep, which adds mechanism-specific data to header, if any.
      */
     if (mech->prep) {
-        if (mech->prep (ctx, header, flags) < 0)
+        if (mech->prep (ctx, header, class) < 0)
             goto error_msg;
     }
     /* Serialize to HEADER.PAYLOAD.SIGNATURE
@@ -372,7 +392,10 @@ const char *flux_sign_wrap_as (flux_security_t *ctx,
         goto error;
     if (payload_encode_cat (pay, paysz, &sign->wrapbuf, &sign->wrapbufsz) < 0)
         goto error;
-    if (!(sig = mech->sign (ctx, sign->wrapbuf, strlen (sign->wrapbuf), flags)))
+    if (!(sig = mech->sign (ctx,
+                            sign->wrapbuf,
+                            strlen (sign->wrapbuf),
+                            class)))
         goto error_msg;
     if (signature_cat (sig, &sign->wrapbuf, &sign->wrapbufsz) < 0)
         goto error;
@@ -511,7 +534,8 @@ static int sign_unwrap (flux_security_t *ctx,
     int len;
     int64_t userid;
     int64_t version;
-    const char *class;
+    enum sign_class class;
+    const char *class_str;
     const char *mechanism;
     const struct sign_mech *mech;
     const cf_t *allowed_types;
@@ -520,7 +544,7 @@ static int sign_unwrap (flux_security_t *ctx,
     if (!ctx
         || !input
         || (flags & ~(FLUX_SIGN_NOVERIFY | SIGN_CLASS_FLAGS))
-        || !valid_class (flags)) {
+        || class_from_flags (flags, &class) < 0) {
         errno = EINVAL;
         security_error (ctx, NULL);
         return -1;
@@ -558,10 +582,10 @@ static int sign_unwrap (flux_security_t *ctx,
                             " with version=%d", (int)version);
             goto error;
         }
-        class = "jobspec";
+        class_str = "jobspec";
     }
     else if (version == sign_version_class) {
-        if (kv_get (header, "class", KV_STRING, &class) < 0) {
+        if (kv_get (header, "class", KV_STRING, &class_str) < 0) {
             errno = EINVAL;
             if (header_has_key (header, "class"))
                 security_error (ctx, "sign-unwrap: header class is not"
@@ -577,10 +601,10 @@ static int sign_unwrap (flux_security_t *ctx,
                         (int)version);
         goto error;
     }
-    if (!streq (class, class_name (flags))) {
+    if (!streq (class_str, sign_class_name (class))) {
         errno = EINVAL;
         security_error (ctx, "sign-unwrap: header class=%s, expected %s",
-                        class, class_name (flags));
+                        class_str, sign_class_name (class));
         goto error;
     }
     if (kv_get (header, "mechanism", KV_STRING, &mechanism) < 0) {
@@ -626,7 +650,7 @@ static int sign_unwrap (flux_security_t *ctx,
             if (mech->init (ctx, sign->config) < 0)
                 goto error;
         }
-        if (mech->verify (ctx, header, input, inputsz, signature, flags) < 0)
+        if (mech->verify (ctx, header, input, inputsz, signature, class) < 0)
             goto error;
     }
     kv_destroy (header);
