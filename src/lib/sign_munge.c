@@ -101,23 +101,70 @@ error_nomsg:
     return -1;
 }
 
+/* RFC 39 verification rules for each class.  For the jobspec class:
+ * EMUNGE_CRED_REPLAYED is intentionally accepted: credentials may be
+ * legitimately reused more than once per node (e.g. in testing when
+ * running multiple brokers per node).  TTL checking provides the primary
+ * replay protection.
+ * EMUNGE_CRED_EXPIRED is intentionally accepted: TTL is managed
+ * independently by the flux-security max-ttl configuration.
+ * For the message class, both are failures.
+ * For the broadcast class, only EMUNGE_CRED_REPLAYED is accepted,
+ * since many receivers on the same node may verify one credential.
+ */
+struct class_rules {
+    bool accept_replayed;
+    bool accept_expired;
+    bool check_max_ttl;
+};
+
+/* Get the rules for 'class'.  There is no default case, so that -Wswitch
+ * flags a class that is not handled.  An unhandled class is rejected.
+ */
+static int get_class_rules (flux_security_t *ctx,
+                            enum sign_class class,
+                            struct class_rules *rules)
+{
+    switch (class) {
+        case SIGN_CLASS_JOBSPEC:
+            *rules = (struct class_rules){ true, true, true };
+            return 0;
+        case SIGN_CLASS_MESSAGE:
+            *rules = (struct class_rules){ false, false, false };
+            return 0;
+        case SIGN_CLASS_BROADCAST:
+            *rules = (struct class_rules){ true, false, false };
+            return 0;
+    }
+    errno = EINVAL;
+    security_error (ctx, "sign-munge: %s class is not supported",
+                    sign_class_name (class));
+    return -1;
+}
+
 /* Compute hash over HEADER.PAYLOAD (input), then "sign" the hash,
  * producing a munge credential.
  * Reserve first byte of munge payload to indicate which hash algorithm.
  * The credential uses the munge default TTL (MUNGE_OPT_TTL is not set).
- * RFC 39 requires this for the message class, whose lifetime is defined
- * entirely by munge, so do not add a TTL setting here.
+ * RFC 39 requires this for the message and broadcast classes, whose
+ * lifetime is defined entirely by munge, so do not add a TTL setting here.
  */
 static char *op_sign (flux_security_t *ctx,
-                      const char *input, int inputsz, int flags)
+                      const char *input, int inputsz,
+                      enum sign_class class)
 {
     struct sign_munge *sm = flux_security_aux_get (ctx, auxname);
     BYTE digest[SHA256_BLOCK_SIZE + 1] = { HASH_TYPE_SHA256 };
     SHA256_CTX shx;
     char *cred;
     munge_err_t e;
+    struct class_rules rules;
 
     assert (sm != NULL);
+
+    if (get_class_rules (ctx, class, &rules) < 0)
+        return NULL;
+
     sha256_init (&shx);
     sha256_update (&shx, (const BYTE *)input, inputsz);
     sha256_final (&shx, digest + 1);
@@ -136,12 +183,13 @@ static char *op_sign (flux_security_t *ctx,
  * - munge cred's payload matches the computed hash
  * - security header userid matches munge cred uid
  * - jobspec class: munge encode time plus configured max-ttl is not past.
- * The message class relies on munge's own TTL and replay detection instead,
- * per RFC 39.
+ * Per RFC 39, the message class relies on munge's own TTL and replay
+ * detection instead, and the broadcast class relies on munge's own TTL but
+ * accepts a replayed credential.
  */
 static int op_verify (flux_security_t *ctx, const struct kv *header,
                       const char *input, int inputsz,
-                      const char *signature, int flags)
+                      const char *signature, enum sign_class class)
 {
     struct sign_munge *sm = flux_security_aux_get (ctx, auxname);
     munge_err_t e;
@@ -152,24 +200,18 @@ static int op_verify (flux_security_t *ctx, const struct kv *header,
     time_t now;
     time_t encode_time;
     int saved_errno;
-    bool is_message = (flags & FLUX_SIGN_CLASS_MESSAGE);
+    struct class_rules rules;
 
     assert (sm != NULL);
 
+    if (get_class_rules (ctx, class, &rules) < 0)
+        return -1;
+
     e = munge_decode (signature, sm->munge, (void **)&indigest,
                                                      &indigestsz, &uid, NULL);
-    /*  For the jobspec class:
-     *  EMUNGE_CRED_REPLAYED is intentionally accepted: credentials may be
-     *  legitimately reused more than once per node (e.g. in testing when
-     *  running multiple brokers per node).  TTL checking below provides
-     *  the primary replay protection.
-     *  EMUNGE_CRED_EXPIRED is intentionally accepted: TTL is managed
-     *  independently by the flux-security max-ttl configuration.
-     *  For the message class, both are failures.
-     */
     if (e != EMUNGE_SUCCESS
-        && (is_message
-            || (e != EMUNGE_CRED_REPLAYED && e != EMUNGE_CRED_EXPIRED))) {
+        && !(e == EMUNGE_CRED_REPLAYED && rules.accept_replayed)
+        && !(e == EMUNGE_CRED_EXPIRED && rules.accept_expired)) {
         errno = EINVAL;
         security_error (ctx, "sign-munge-verify: munge_decode: %s",
                         munge_ctx_strerror (sm->munge));
@@ -204,7 +246,7 @@ static int op_verify (flux_security_t *ctx, const struct kv *header,
         security_error (ctx, "sign-munge-verify: uid mismatch");
         goto error;
     }
-    if (!is_message) {
+    if (rules.check_max_ttl) {
         e = munge_ctx_get (sm->munge, MUNGE_OPT_ENCODE_TIME, &encode_time);
         if (e != EMUNGE_SUCCESS) {
             errno = EINVAL;

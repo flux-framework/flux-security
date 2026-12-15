@@ -37,7 +37,7 @@ credential string that remains valid until ``flux_sign_wrap()`` is called
 again.  The caller should not attempt to free the credential.
 
 *flags* selects the RFC 39 signature class.  It may be zero to create a
-*jobspec* class signature, or the following value:
+*jobspec* class signature, or one of the following values:
 
 FLUX_SIGN_CLASS_MESSAGE
    Create a *message* class signature, for signing messages of the Flux
@@ -47,6 +47,14 @@ FLUX_SIGN_CLASS_MESSAGE
    MUNGE rejects a second verification on the same host while munged is
    running.  The ``curve`` mechanism does not support this class.  The
    ``none`` mechanism supports it, but provides none of its properties.
+
+FLUX_SIGN_CLASS_BROADCAST
+   Create a *broadcast* class signature, for data that many receivers verify.
+   It must be verified by :man3:`flux_sign_unwrap` with the same flag.  With
+   the ``munge`` mechanism, its lifetime is the MUNGE default credential
+   time-to-live, and it may be verified more than once on the same host.  The
+   ``curve`` mechanism does not support this class.  The ``none`` mechanism
+   supports it, but provides none of its properties.
 
 A jobspec class signature is encoded so that versions of
 :man3:`flux_sign_unwrap` that predate signature classes can verify it.

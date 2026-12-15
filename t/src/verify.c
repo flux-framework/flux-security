@@ -10,7 +10,7 @@
 
 /* verify.c - verify signed content on stdin
  *
- * Usage: verify [--message] <input >output
+ * Usage: verify [--message|--broadcast] <input >output
  */
 
 #if HAVE_CONFIG_H
@@ -67,8 +67,10 @@ int main (int argc, char **argv)
 
     if (argc == 2 && !strcmp (argv[1], "--message"))
         flags = FLUX_SIGN_CLASS_MESSAGE;
+    else if (argc == 2 && !strcmp (argv[1], "--broadcast"))
+        flags = FLUX_SIGN_CLASS_BROADCAST;
     else if (argc != 1)
-        die ("Usage: verify [--message] <input >output");
+        die ("Usage: verify [--message|--broadcast] <input >output");
 
     if (!(ctx = flux_security_create (0)))
         die ("flux_security_create");

@@ -104,6 +104,11 @@ test_expect_success 'message class signing is not supported' '
 	grep -q "message class is not supported" msign.err
 '
 
+test_expect_success 'broadcast class signing is not supported' '
+	test_must_fail ${sign} --broadcast <sign.in 2>bsign.err &&
+	grep -q "broadcast class is not supported" bsign.err
+'
+
 test_expect_success 'switch to un-CA-signed cert' '
 	mv u.pub u.pub.signed &&
 	mv u.pub.unsigned u.pub
@@ -129,6 +134,12 @@ test_expect_success 'hand-created message class signature fails verify' '
 	${xsign} u msggood </dev/null >msggood.out &&
 	test_must_fail ${verify} --message <msggood.out 2>msggood.err &&
 	grep -q "message class is not supported" msggood.err
+'
+
+test_expect_success 'hand-created broadcast class signature fails verify' '
+	${xsign} u bcgood </dev/null >bcgood.out &&
+	test_must_fail ${verify} --broadcast <bcgood.out 2>bcgood.err &&
+	grep -q "broadcast class is not supported" bcgood.err
 '
 
 test_expect_success 'message with wrong userid fails verify' '
