@@ -12,8 +12,9 @@
  *
  * Usage: xsign_munge testname <input >output
  *
- * The msg* tests create message class signatures, and the *expired tests
- * create signatures whose munge credential expires after one second.
+ * The msg* and bc* tests create message and broadcast class signatures,
+ * and the *expired tests create signatures whose munge credential expires
+ * after one second.
  */
 
 #if HAVE_CONFIG_H
@@ -40,7 +41,7 @@ enum {
 
 const char *prog = "xsign_munge";
 
-/* Settings for the msg* and expired tests: header version, header class
+/* Settings for the msg*, bc* and expired tests: header version, header class
  * (NULL for none), and munge credential TTL in seconds (0 for default).
  */
 static int64_t hdr_version = 1;
@@ -198,15 +199,20 @@ int main (int argc, char **argv)
     char *msg = NULL;
 
     if (argc != 2)
-        die ("Usage: xsign_munge {good|xuser|xhashtype|xhashtrun|xhashchg|xpaychg|xcredchg|msggood|msgxuser|msgexpired|expired} <input >output");
+        die ("Usage: xsign_munge {good|xuser|xhashtype|xhashtrun|xhashchg|xpaychg|xcredchg|msggood|msgxuser|msgexpired|bcgood|bcxuser|bcexpired|expired} <input >output");
 
     buflen = read_all (buf, sizeof (buf));
 
-    /* msg*: message class header.  *expired: 1 second munge TTL.
+    /* msg*: message class header.  bc*: broadcast class header.
+     * *expired: 1 second munge TTL.
      */
     if (!strncmp (argv[1], "msg", 3)) {
         hdr_version = 2;
         hdr_class = "message";
+    }
+    else if (!strncmp (argv[1], "bc", 2)) {
+        hdr_version = 2;
+        hdr_class = "broadcast";
     }
     if (strstr (argv[1], "expired"))
         cred_ttl = 1;
@@ -214,11 +220,14 @@ int main (int argc, char **argv)
     if (!strcmp (argv[1], "good")
         || !strcmp (argv[1], "msggood")
         || !strcmp (argv[1], "msgexpired")
+        || !strcmp (argv[1], "bcgood")
+        || !strcmp (argv[1], "bcexpired")
         || !strcmp (argv[1], "expired"))
         msg = test_sign_wrap (buf, buflen, getuid (), HASH_TYPE_SHA256,
                               0, false, false, false);
     else if (!strcmp (argv[1], "xuser")
-             || !strcmp (argv[1], "msgxuser"))
+             || !strcmp (argv[1], "msgxuser")
+             || !strcmp (argv[1], "bcxuser"))
         msg = test_sign_wrap (buf, buflen, getuid () + 1, HASH_TYPE_SHA256,
                               0, false, false, false);
     else if (!strcmp (argv[1], "xhashtype"))

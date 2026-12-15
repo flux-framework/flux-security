@@ -132,8 +132,31 @@ test_expect_success 'message class signature with wrong userid fails verify' '
 	grep -q "uid mismatch" msgxuser.err
 '
 
+test_expect_success 'sign/verify a broadcast class signature' '
+	${sign} --broadcast <msign.in >bsign.out &&
+	${verify} --broadcast <bsign.out >bverify.out &&
+	test_cmp msign.in bverify.out
+'
+
+test_expect_success 'replayed broadcast class signature verifies' '
+	${verify} --broadcast <bsign.out >bverify2.out &&
+	test_cmp msign.in bverify2.out
+'
+
+test_expect_success 'verify a hand-created broadcast class signature' '
+	${xsign} bcgood </dev/null >bcgood.out &&
+	${verify} --broadcast <bcgood.out
+'
+
+test_expect_success 'broadcast class signature with wrong userid fails verify' '
+	${xsign} bcxuser </dev/null >bcxuser.out &&
+	test_must_fail ${verify} --broadcast <bcxuser.out 2>bcxuser.err &&
+	grep -q "uid mismatch" bcxuser.err
+'
+
 test_expect_success 'create credentials that expire after one second' '
 	${xsign} msgexpired </dev/null >msgexpired.out &&
+	${xsign} bcexpired </dev/null >bcexpired.out &&
 	${xsign} expired </dev/null >expired.out &&
 	sleep 2
 '
@@ -142,6 +165,12 @@ test_expect_success 'expired message class signature fails verify' '
 	test_must_fail ${verify} --message <msgexpired.out 2>msgexpired.err &&
 	test_debug "cat msgexpired.err" &&
 	grep -qi "expired" msgexpired.err
+'
+
+test_expect_success 'expired broadcast class signature fails verify' '
+	test_must_fail ${verify} --broadcast <bcexpired.out 2>bcexpired.err &&
+	test_debug "cat bcexpired.err" &&
+	grep -qi "expired" bcexpired.err
 '
 
 test_expect_success 'expired jobspec class signature verifies within max-ttl' '
@@ -164,6 +193,21 @@ test_expect_success 'jobspec class signature fails verify as message' '
 	${sign} <msign.in >jclass.out &&
 	test_must_fail ${verify} --message <jclass.out 2>jclass.err &&
 	grep -q "class=jobspec, expected message" jclass.err
+'
+
+test_expect_success 'broadcast class signature fails verify as jobspec' '
+	test_must_fail ${verify} <bsign.out 2>bclass.err &&
+	grep -q "class=broadcast, expected jobspec" bclass.err
+'
+
+test_expect_success 'broadcast class signature fails verify as message' '
+	test_must_fail ${verify} --message <bsign.out 2>bclass2.err &&
+	grep -q "class=broadcast, expected message" bclass2.err
+'
+
+test_expect_success 'message class signature fails verify as broadcast' '
+	test_must_fail ${verify} --broadcast <mclass.out 2>mclass2.err &&
+	grep -q "class=message, expected broadcast" mclass2.err
 '
 
 # N.B. max-ttl = (exactly) -100 is allowed for testing
@@ -189,6 +233,11 @@ test_expect_success 'message class signature ignores max-ttl' '
 	cat /dev/null >mttl.in &&
 	${sign} --message <mttl.in >mttl.out &&
 	${verify} --message <mttl.out
+'
+
+test_expect_success 'broadcast class signature ignores max-ttl' '
+	${sign} --broadcast <mttl.in >bttl.out &&
+	${verify} --broadcast <bttl.out
 '
 
 test_expect_success 'create sign.toml with bogus entry' '
