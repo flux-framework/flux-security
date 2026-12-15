@@ -49,9 +49,22 @@ static const int64_t sign_version_class = 2;
  */
 static const int header_max_entries = 256;
 
+#define SIGN_CLASS_FLAGS (FLUX_SIGN_CLASS_MESSAGE | FLUX_SIGN_CLASS_BROADCAST)
+
+/* Return true if 'flags' selects at most one signature class.
+ */
+static bool valid_class (int flags)
+{
+    return (flags & SIGN_CLASS_FLAGS) != SIGN_CLASS_FLAGS;
+}
+
 static const char *class_name (int flags)
 {
-    return (flags & FLUX_SIGN_CLASS_MESSAGE) ? "message" : "jobspec";
+    if ((flags & FLUX_SIGN_CLASS_MESSAGE))
+        return "message";
+    if ((flags & FLUX_SIGN_CLASS_BROADCAST))
+        return "broadcast";
+    return "jobspec";
 }
 
 /* Return true if 'header' contains 'key' with a value of any type.
@@ -307,7 +320,10 @@ const char *flux_sign_wrap_as (flux_security_t *ctx,
     const struct sign_mech *mech;
     int saved_errno;
 
-    if (!ctx || userid < 0 || (flags & ~FLUX_SIGN_CLASS_MESSAGE)
+    if (!ctx
+        || userid < 0
+        || (flags & ~SIGN_CLASS_FLAGS)
+        || !valid_class (flags)
         || paysz < 0 || (paysz > 0 && pay == NULL)) {
         errno = EINVAL;
         security_error (ctx, NULL);
@@ -331,7 +347,7 @@ const char *flux_sign_wrap_as (flux_security_t *ctx,
      */
     if (!(header = kv_create ()))
         goto error;
-    if ((flags & FLUX_SIGN_CLASS_MESSAGE)) {
+    if ((flags & SIGN_CLASS_FLAGS)) {
         if (kv_put (header, "version", KV_INT64, sign_version_class) < 0
             || kv_put (header, "class", KV_STRING, class_name (flags)) < 0)
             goto error;
@@ -503,7 +519,8 @@ static int sign_unwrap (flux_security_t *ctx,
 
     if (!ctx
         || !input
-        || (flags & ~(FLUX_SIGN_NOVERIFY | FLUX_SIGN_CLASS_MESSAGE))) {
+        || (flags & ~(FLUX_SIGN_NOVERIFY | SIGN_CLASS_FLAGS))
+        || !valid_class (flags)) {
         errno = EINVAL;
         security_error (ctx, NULL);
         return -1;
