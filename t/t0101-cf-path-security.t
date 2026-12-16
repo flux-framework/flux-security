@@ -103,15 +103,22 @@ test_expect_success 'cf refuses to read config w/ world writable directory' '
 	grep "directory is world-writable without sticky bit: ${CF_TESTDIR}$" \
 	     cf-${name}.err
 '
-test_expect_success 'cf allows group writable directory and sticky bit' '
+test_expect_success 'cf refuses group writable directory and sticky bit' '
+	name=group-writable-sticky &&
 	sudo chgrp $(id -n -g) $CF_TESTDIR &&
 	sudo chmod 1770 $CF_TESTDIR &&
-	$sudo $cf tab.ok
+	test_must_fail $sudo $cf tab.ok 2>cf-${name}.err &&
+	test_debug "cat cf-${name}.err" &&
+	grep "parent directory is writable by others: ${CF_TESTDIR}$" \
+	     cf-${name}.err
 '
-test_expect_success 'cf allows world writable directory and sticky bit' '
+test_expect_success 'cf refuses world writable directory and sticky bit' '
 	name=world-writable-sticky &&
 	sudo chmod 1707 $CF_TESTDIR &&
-	$sudo $cf tab.ok
+	test_must_fail $sudo $cf tab.ok 2>cf-${name}.err &&
+	test_debug "cat cf-${name}.err" &&
+	grep "parent directory is writable by others: ${CF_TESTDIR}$" \
+	     cf-${name}.err
 '
 test_expect_success 'reset directory permissions' '
 	sudo chgrp root $CF_TESTDIR &&
