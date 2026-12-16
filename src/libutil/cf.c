@@ -13,6 +13,7 @@
 #endif /* HAVE_CONFIG_H */
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <string.h>
 #include <glob.h>
@@ -252,6 +253,38 @@ static bool check_file_permissions (cf_t *cf)
     return false;
 }
 
+/*  Open regular file 'filename' without checking its path. Use O_NONBLOCK
+ *   so that open does not hang on a FIFO, then refuse anything that is not
+ *   a regular file.
+ */
+static int open_regular (const char *filename, struct cf_error *error)
+{
+    struct stat st;
+    int flags;
+    int fd;
+
+    if ((fd = open (filename, O_RDONLY | O_CLOEXEC | O_NONBLOCK)) < 0
+        || fstat (fd, &st) < 0) {
+        errprintf (error, filename, -1, "%s", strerror (errno));
+        goto error;
+    }
+    if (!S_ISREG (st.st_mode)) {
+        errprintf (error, filename, -1, "File is not a regular file");
+        errno = EINVAL;
+        goto error;
+    }
+    if ((flags = fcntl (fd, F_GETFL)) < 0
+        || fcntl (fd, F_SETFL, flags & ~O_NONBLOCK) < 0) {
+        errprintf (error, filename, -1, "%s", strerror (errno));
+        goto error;
+    }
+    return fd;
+error:
+    if (fd >= 0)
+        ERRNO_SAFE_WRAP (close, fd);
+    return -1;
+}
+
 /*  Open 'filename'. If file permissions are checked, also check that
  *   the file and its path are secure.
  */
@@ -260,11 +293,8 @@ static int open_file (cf_t *cf, const char *filename, struct cf_error *error)
     struct path_error path_error;
     int fd;
 
-    if (!check_file_permissions (cf)) {
-        if ((fd = open (filename, O_RDONLY | O_CLOEXEC)) < 0)
-            errprintf (error, filename, -1, "%s", strerror (errno));
-        return fd;
-    }
+    if (!check_file_permissions (cf))
+        return open_regular (filename, error);
     if ((fd = path_open_secure (filename, O_RDONLY, &path_error)) < 0)
         errprintf (error,
                    filename,
