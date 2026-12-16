@@ -23,6 +23,7 @@
 
 #include "src/libtap/tap.h"
 #include "cf.h"
+#include "tmpdir_trusted.h"
 
 const char *t1 = \
 "i = 1\n" \
@@ -442,7 +443,10 @@ void test_path_paranoia (void)
     /*  Test non-regular file */
     if (mknod (path, S_IFIFO|0700, 0) < 0)
         BAIL_OUT ("mknod: %s: %s", path, strerror (errno));
-    ok (cf_update_file (cf, path, &error) < 0 && errno == EINVAL,
+    errno = 0;
+    ok (cf_update_file (cf, path, &error) < 0
+        && errno == EINVAL
+        && strstr (error.errbuf, "not a regular file"),
         "cf_update_file fails on non-regular file: %s",
         error.errbuf);
     if (unlink (path) < 0)
@@ -454,7 +458,10 @@ void test_path_paranoia (void)
 
     if (symlink (spath, path) < 0)
         BAIL_OUT ("link %s %s: %s", spath, path, strerror (errno));
-    ok (cf_update_file (cf, path, &error) < 0 && errno == EINVAL,
+    errno = 0;
+    ok (cf_update_file (cf, path, &error) < 0
+        && errno == EINVAL
+        && strstr (error.errbuf, "symbolic link"),
         "cf_update_file fails on symlink: %s",
         error.errbuf);
     if (unlink (path) < 0)
@@ -474,7 +481,10 @@ void test_path_paranoia (void)
     memset (&error, 0, sizeof (error));
     if (chmod (path, 0646) < 0)
         BAIL_OUT ("chmod %s: %s", path, strerror (errno));
-    ok (cf_update_file (cf, path, &error) < 0 && errno == EINVAL,
+    errno = 0;
+    ok (cf_update_file (cf, path, &error) < 0
+        && errno == EINVAL
+        && strstr (error.errbuf, "bad file permissions"),
         "cf_update_file fails on world writable file: %s",
         error.errbuf);
 
@@ -797,7 +807,11 @@ int main (int argc, char *argv[])
     test_update_file ();
     test_update_glob ();
     test_update_pack ();
-    test_path_paranoia ();
+    if (tmpdir_is_trusted (getenv ("TMPDIR")))
+        test_path_paranoia ();
+    else
+        diag ("skipping path checks: a directory in the path to TMPDIR"
+              " is not trusted");
     test_check ();
     test_array_contains ();
     test_array_contains_match ();
