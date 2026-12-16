@@ -32,6 +32,20 @@ struct path_error {
  */
 bool path_is_secure (const char *path, struct path_error *error);
 
+/*  Check `path` as with path_is_secure(), then open it with `flags`.
+ *   The file is checked by its open file descriptor, so it cannot be
+ *   replaced between the check and the open. O_CLOEXEC, O_NOFOLLOW, and
+ *   O_NOCTTY are always set, and the file descriptor is not non-blocking.
+ *   Flags that could modify the file, such as O_WRONLY or O_TRUNC, are
+ *   not allowed.
+ *
+ *  Return a file descriptor on success. On failure, return -1 with
+ *   errno set and error->text filled in.
+ */
+int path_open_secure (const char *path,
+                      int flags,
+                      struct path_error *error);
+
 #endif /* !_UTIL_PATH_H */
 
 /*
