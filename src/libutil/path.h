@@ -12,9 +12,12 @@
 #define _UTIL_PATH_H
 
 #include <stdbool.h>
+#include <limits.h>
 
+/*  The error text may include a directory path.
+ */
 struct path_error {
-    char text [128];
+    char text [PATH_MAX + 128];
 };
 
 /*  Return true if file at `path` and its parent directory have secure
