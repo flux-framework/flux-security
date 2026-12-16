@@ -16,6 +16,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <errno.h>
+#include <limits.h>
 
 #include "src/libutil/cf.h"
 #include "src/libutil/aux.h"
@@ -27,7 +28,7 @@ struct flux_security {
     cf_t *config;
     int flags;
     struct aux_item *aux;
-    char error[200];
+    char error[PATH_MAX + 256];  /* may include paths */
     int errnum;
 };
 

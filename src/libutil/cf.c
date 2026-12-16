@@ -12,6 +12,8 @@
 #  include <config.h>
 #endif /* HAVE_CONFIG_H */
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <string.h>
 #include <glob.h>
@@ -23,6 +25,7 @@
 #include "cf.h"
 #include "path.h"
 #include "strlcpy.h"
+#include "macros.h"
 
 #define ERRBUFSZ 200
 
@@ -231,21 +234,6 @@ bool cf_array_contains_match (const cf_t *cf, const char *str)
     return false;
 }
 
-static bool filename_is_secure (cf_t *cf,
-                                const char *filename,
-                                struct cf_error *error)
-{
-    struct path_error path_error;
-    if (!path_is_secure (filename, &path_error)) {
-        errprintf (error,
-                   filename,
-                   -1,
-                   "unable to open: %s", path_error.text);
-        return false;
-    }
-    return true;
-}
-
 static bool force_paranoia (cf_t *cf)
 {
     return cf_bool (cf_get_in (cf, "enable-path-paranoia"));
@@ -263,6 +251,56 @@ static bool check_file_permissions (cf_t *cf)
     if (geteuid () == 0 && !disable_paranoia (cf))
         return true;
     return false;
+}
+
+/*  Open regular file 'filename' without checking its path. Use O_NONBLOCK
+ *   so that open does not hang on a FIFO, then refuse anything that is not
+ *   a regular file.
+ */
+static int open_regular (const char *filename, struct cf_error *error)
+{
+    struct stat st;
+    int flags;
+    int fd;
+
+    if ((fd = open (filename, O_RDONLY | O_CLOEXEC | O_NONBLOCK)) < 0
+        || fstat (fd, &st) < 0) {
+        errprintf (error, filename, -1, "%s", strerror (errno));
+        goto error;
+    }
+    if (!S_ISREG (st.st_mode)) {
+        errprintf (error, filename, -1, "File is not a regular file");
+        errno = EINVAL;
+        goto error;
+    }
+    if ((flags = fcntl (fd, F_GETFL)) < 0
+        || fcntl (fd, F_SETFL, flags & ~O_NONBLOCK) < 0) {
+        errprintf (error, filename, -1, "%s", strerror (errno));
+        goto error;
+    }
+    return fd;
+error:
+    if (fd >= 0)
+        ERRNO_SAFE_WRAP (close, fd);
+    return -1;
+}
+
+/*  Open 'filename'. If file permissions are checked, also check that
+ *   the file and its path are secure.
+ */
+static int open_file (cf_t *cf, const char *filename, struct cf_error *error)
+{
+    struct path_error path_error;
+    int fd;
+
+    if (!check_file_permissions (cf))
+        return open_regular (filename, error);
+    if ((fd = path_open_secure (filename, O_RDONLY, &path_error)) < 0)
+        errprintf (error,
+                   filename,
+                   -1,
+                   "unable to open: %s", path_error.text);
+    return fd;
 }
 
 /* Parse some TOML and merge it with 'cf' object.
@@ -284,10 +322,12 @@ static int update_object (cf_t *cf,
         return -1;
     }
     if (filename) {
-        if (check_file_permissions (cf)
-            && !filename_is_secure (cf, filename, error))
+        int fd;
+
+        if ((fd = open_file (cf, filename, error)) < 0)
             return -1;
-        tab = tomltk_parse_file (filename, &toml_error);
+        tab = tomltk_parse_fd (fd, filename, &toml_error);
+        ERRNO_SAFE_WRAP (close, fd);
     }
     else
         tab = tomltk_parse (buf, len, &toml_error);

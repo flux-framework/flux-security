@@ -54,7 +54,7 @@ struct cf_option {
 struct cf_error {
     char filename[PATH_MAX + 1];
     int lineno;
-    char errbuf[200];
+    char errbuf[PATH_MAX + 256];  /* may include paths */
 };
 
 /* Create a cf_t object of type CF_TABLE.  Destroy with cf_destroy().
