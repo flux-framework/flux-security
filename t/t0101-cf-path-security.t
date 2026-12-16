@@ -15,8 +15,10 @@ fi
 cf=${SHARNESS_BUILD_DIRECTORY}/t/src/cf
 sudo="sudo --preserve-env=FLUX_IMP_CONFIG_PATTERN"
 
-test_expect_success 'create temporary test directory in TMPDIR' '
-	CF_TESTDIR=$(mktemp -d -p ${TMPDIR:-/tmp}  \
+#  Use /tmp, not TMPDIR, since every directory in the path of a
+#   config file must be owned by root when checked under sudo.
+test_expect_success 'create temporary test directory in /tmp' '
+	CF_TESTDIR=$(mktemp -d -p /tmp \
 	             t0101-cf-security.XXXXXXXXXX) &&
 	FLUX_IMP_CONFIG_PATTERN="${CF_TESTDIR}/*.toml" &&
 	export CF_TESTDIR FLUX_IMP_CONFIG_PATTERN &&

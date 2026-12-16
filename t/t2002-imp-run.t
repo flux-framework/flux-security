@@ -25,8 +25,10 @@ test_expect_success 'flux-imp run returns error when run with no args' '
 test_expect_success 'flux-imp run returns error when run with invalid cmd' '
 	test_must_fail $flux_imp run foo
 '
+#  Use /tmp, not TMPDIR, since every directory in the path of a run
+#   command must be owned by root when checked under sudo.
 test_expect_success 'create configs for flux-imp exec and signer' '
-	TESTDIR=$(mktemp -d -p ${TMPDIR:-/tmp}  \
+	TESTDIR=$(mktemp -d -p /tmp \
                   t2002-imp-run-testdir.XXXXXXXXXX) &&
 	cat <<-EOF >$TESTDIR/test.toml
 	allow-sudo = true
